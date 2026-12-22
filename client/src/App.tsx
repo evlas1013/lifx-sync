@@ -1,0 +1,744 @@
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import {
+  Activity,
+  Clock,
+  KeyRound,
+  Lightbulb,
+  Palette,
+  Play,
+  RefreshCw,
+  Square,
+  Trophy,
+  Zap,
+} from 'lucide-react';
+import { api } from './api';
+import type {
+  BaseColorMode,
+  GameSummary,
+  LifxSelectorOption,
+  PublicSyncConfig,
+  ScoreKind,
+  SyncStatus,
+  TeamInfo,
+} from './types';
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export default function App() {
+  const [teams, setTeams] = useState<TeamInfo[]>([]);
+  const [games, setGames] = useState<GameSummary[]>([]);
+  const [selectors, setSelectors] = useState<LifxSelectorOption[]>([
+    { selector: 'all', label: 'All Lights', type: 'all' },
+  ]);
+  const [config, setConfig] = useState<PublicSyncConfig | null>(null);
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [tokenInput, setTokenInput] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  const loadLights = useCallback(async () => {
+    try {
+      const res = await api.getLights();
+      setSelectors(res.selectors);
+      if (res.error) setError(res.error);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load LIFX lights');
+    }
+  }, []);
+
+  const loadGames = useCallback(async () => {
+    try {
+      const res = await api.getGames();
+      setGames(res.games);
+      setStatus(res.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load NFL scoreboard');
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const res = await api.getStatus();
+      setStatus(res.status);
+      setConfig(res.config);
+    } catch {
+      // Ignore transient poll errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [teamsRes, statusRes] = await Promise.all([
+          api.getTeams(),
+          api.getStatus(),
+        ]);
+        setTeams(teamsRes.teams);
+        setStatus(statusRes.status);
+        setConfig(statusRes.config);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not reach backend server');
+      }
+      await Promise.all([loadGames(), loadLights()]);
+    })();
+  }, [loadGames, loadLights]);
+
+  // Poll status every 1.5s so preview animations, delayed queues, and live logs stay snappy
+  useEffect(() => {
+    const id = setInterval(() => {
+      void refreshStatus();
+      setNow(Date.now());
+    }, 1500);
+    return () => clearInterval(id);
+  }, [refreshStatus]);
+
+  const activeTeam =
+    status?.activeTeam ??
+    teams.find((t) => t.abbreviation === config?.selectedTeamAbbr) ?? {
+      abbreviation: 'KC',
+      displayName: 'Kansas City Chiefs',
+      shortDisplayName: 'Chiefs',
+      name: 'Chiefs',
+      location: 'Kansas City',
+      primaryColor: '#E31837',
+      secondaryColor: '#FFB81C',
+    };
+
+  const rootStyle = {
+    '--accent': activeTeam.primaryColor,
+    '--accent-2': activeTeam.secondaryColor,
+  } as CSSProperties;
+
+  async function updateConfig(patch: Record<string, unknown>, label?: string) {
+    setError(null);
+    if (label) setBusy(label);
+    try {
+      const res = await api.updateConfig(patch);
+      setConfig(res.config);
+      setStatus(res.status);
+      return res;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save settings');
+      return null;
+    } finally {
+      if (label) setBusy(null);
+    }
+  }
+
+  async function handleSaveToken() {
+    const trimmed = tokenInput.trim();
+    if (!trimmed) return;
+    const res = await updateConfig({ lifxToken: trimmed }, 'token');
+    if (res) {
+      setTokenInput('');
+      await loadLights();
+    }
+  }
+
+  async function handleClearToken() {
+    const res = await updateConfig({ lifxToken: '' }, 'token');
+    if (res) {
+      await loadLights();
+    }
+  }
+
+  async function handleToggleSync() {
+    setError(null);
+    setBusy('sync');
+    try {
+      const res = status?.running ? await api.stopSync() : await api.startSync();
+      setStatus(res.status);
+      setConfig(res.config);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle sync');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleTest(kind: ScoreKind) {
+    setError(null);
+    setBusy(`test-${kind}`);
+    try {
+      const res = await api.testCelebration(kind);
+      setStatus(res.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Celebration test failed');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleApplyColor() {
+    setError(null);
+    setBusy('apply');
+    try {
+      const res = await api.applyTeamColor();
+      setStatus(res.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply team color');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleStopEffects() {
+    setError(null);
+    setBusy('stop');
+    try {
+      const res = await api.stopEffects();
+      setStatus(res.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to stop effects');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSimulateDelayed() {
+    setError(null);
+    setBusy('sim');
+    try {
+      const res = await api.simulateScore('touchdown');
+      setStatus(res.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Simulation failed');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSelectGame(game: GameSummary, followAbbr?: string) {
+    const abbr =
+      followAbbr ??
+      (game.home.team.abbreviation === config?.selectedTeamAbbr
+        ? game.home.team.abbreviation
+        : game.away.team.abbreviation === config?.selectedTeamAbbr
+          ? game.away.team.abbreviation
+          : game.home.team.abbreviation);
+
+    await updateConfig({
+      selectedGameId: game.id,
+      selectedTeamAbbr: abbr,
+      followTeamAbbr: abbr,
+    });
+  }
+
+  const preview = status?.preview ?? {
+    color: activeTeam.primaryColor,
+    secondaryColor: activeTeam.secondaryColor,
+    brightness: config?.brightness ?? 0.75,
+    effect: 'solid' as const,
+    effectLabel: `${activeTeam.shortDisplayName} Primary`,
+    effectUntil: null,
+  };
+
+  const bulbStyle = {
+    '--bulb-color': preview.color,
+    '--bulb-secondary': preview.secondaryColor,
+    '--bulb-opacity': String(Math.max(0.35, preview.brightness)),
+  } as CSSProperties;
+
+  return (
+    <div className="app-shell" style={rootStyle}>
+      <header className="header">
+        <div className="brand">
+          <div className="brand-icon">
+            <Lightbulb size={22} />
+          </div>
+          <div>
+            <h1>LIFX Football Sync</h1>
+            <p>Live NFL team colors &amp; score celebrations</p>
+          </div>
+        </div>
+
+        <div className="header-actions">
+          <span className={`pill ${status?.isDryRun ? 'preview' : 'live'}`}>
+            <span className="dot" />
+            {status?.isDryRun ? 'Preview Mode (No Token)' : 'LIFX Connected'}
+          </span>
+
+          <span className={`pill ${status?.running ? 'live' : ''}`}>
+            <span className="dot" />
+            {status?.running ? 'Syncing Live' : 'Sync Idle'}
+          </span>
+
+          <button
+            className={`btn ${status?.running ? 'btn-stop' : 'btn-primary'}`}
+            onClick={handleToggleSync}
+            disabled={busy === 'sync'}
+          >
+            {status?.running ? <Square size={15} /> : <Play size={15} />}
+            {status?.running ? 'Stop Sync' : 'Start Sync'}
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div className="banner-error">
+          <span>{error}</span>
+          <button className="btn btn-sm" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <main className="grid">
+        {/* LEFT COLUMN */}
+        <section className="stack">
+          {/* Bulb Preview & Celebration Tester */}
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  <Zap size={17} /> Live Bulb Preview &amp; Tests
+                </h2>
+                <p className="card-subtitle">
+                  {status?.activeGame
+                    ? `Tracking ${status.activeGame.away.team.abbreviation} ${status.activeGame.away.score} - ${status.activeGame.home.score} ${status.activeGame.home.team.abbreviation} (${status.activeGame.statusShortDetail})`
+                    : `Following ${activeTeam.displayName}`}
+                </p>
+              </div>
+              <button
+                className="btn btn-sm"
+                onClick={handleStopEffects}
+                disabled={busy === 'stop'}
+              >
+                <Square size={13} /> Stop Effects
+              </button>
+            </div>
+
+            <div className="preview-stage">
+              <div className="bulb-wrap">
+                <div
+                  className={`bulb-orb ${
+                    preview.effect !== 'solid' ? `effect-${preview.effect}` : ''
+                  }`}
+                  style={bulbStyle}
+                />
+              </div>
+
+              <div className="preview-info">
+                <div className="preview-label">{preview.effectLabel}</div>
+                <div className="preview-meta">
+                  Target: <strong>{config?.selector ?? 'all'}</strong> &middot;
+                  Brightness:{' '}
+                  <strong>{Math.round((config?.brightness ?? 0.75) * 100)}%</strong>
+                  {config?.broadcastDelaySec
+                    ? ` · Delay: ${config.broadcastDelaySec}s`
+                    : ''}
+                </div>
+                <div className="swatches">
+                  <span className="swatch">
+                    <span
+                      className="swatch-dot"
+                      style={{ background: activeTeam.primaryColor }}
+                    />
+                    {activeTeam.primaryColor}
+                  </span>
+                  <span className="swatch">
+                    <span
+                      className="swatch-dot"
+                      style={{ background: activeTeam.secondaryColor }}
+                    />
+                    {activeTeam.secondaryColor}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="test-grid">
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => handleTest('touchdown')}
+                disabled={busy === 'test-touchdown'}
+              >
+                🏈 Touchdown (+6)
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={() => handleTest('field_goal')}
+                disabled={busy === 'test-field_goal'}
+              >
+                🥅 Field Goal (+3)
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={() => handleTest('extra_point')}
+                disabled={busy === 'test-extra_point'}
+              >
+                ✨ Extra Point (+1)
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={handleApplyColor}
+                disabled={busy === 'apply'}
+              >
+                <Palette size={14} /> Apply Team Color
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={() => handleTest('opponent_score')}
+                disabled={busy === 'test-opponent_score'}
+              >
+                Opponent Pulse
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={handleSimulateDelayed}
+                disabled={busy === 'sim'}
+                title="Tests the full score queue including your broadcast delay offset"
+              >
+                <Clock size={14} /> Simulate TD
+              </button>
+            </div>
+          </div>
+
+          {/* Live Scoreboard Picker */}
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  <Trophy size={17} /> NFL Scoreboard
+                </h2>
+                <p className="card-subtitle">
+                  {status?.lastPollAt
+                    ? `Updated ${formatTime(status.lastPollAt)} via ESPN`
+                    : 'Loading ESPN live scoreboard...'}
+                </p>
+              </div>
+              <button className="btn btn-sm" onClick={loadGames}>
+                <RefreshCw size={14} /> Refresh
+              </button>
+            </div>
+
+            {games.length === 0 ? (
+              <div className="empty-state">
+                No games returned by ESPN right now. You can still pick a team on
+                the right and test celebrations anytime!
+              </div>
+            ) : (
+              <div className="games-list">
+                {games.map((game) => {
+                  const selected = config?.selectedGameId === game.id;
+                  const followHome =
+                    selected &&
+                    config?.followTeamAbbr === game.home.team.abbreviation;
+                  const followAway =
+                    selected &&
+                    config?.followTeamAbbr === game.away.team.abbreviation;
+
+                  return (
+                    <div
+                      key={game.id}
+                      className={`game-row ${selected ? 'selected' : ''}`}
+                      onClick={() => handleSelectGame(game)}
+                    >
+                      <div className="game-meta">
+                        <span>{game.venue ?? game.shortName}</span>
+                        <span className={`badge-state ${game.state}`}>
+                          {game.state === 'in' ? 'LIVE · ' : ''}
+                          {game.statusShortDetail}
+                        </span>
+                      </div>
+
+                      {[game.away, game.home].map((side) => {
+                        const isFollowed =
+                          side.homeAway === 'home' ? followHome : followAway;
+                        return (
+                          <div key={side.team.abbreviation} className="team-line">
+                            {side.team.logo ? (
+                              <img
+                                src={side.team.logo}
+                                alt={side.team.abbreviation}
+                                className="team-logo"
+                              />
+                            ) : (
+                              <span
+                                className="team-color-dot"
+                                style={{ background: side.team.primaryColor }}
+                              />
+                            )}
+                            <span className="team-name">
+                              {side.team.displayName}
+                            </span>
+                            <button
+                              className={`follow-chip ${
+                                isFollowed ? 'active' : ''
+                              }`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSelectGame(
+                                  game,
+                                  side.team.abbreviation,
+                                );
+                              }}
+                            >
+                              {isFollowed ? 'Following' : 'Follow'}
+                            </button>
+                            <span className="team-score">{side.score}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN */}
+        <section className="stack">
+          {/* LIFX Connection & Settings */}
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  <KeyRound size={17} /> LIFX &amp; Sync Settings
+                </h2>
+                <p className="card-subtitle">
+                  {import.meta.env.VITE_STATIC_MODE === 'true' ? (
+                    <>Saved privately in your browser (<code>localStorage</code>)</>
+                  ) : (
+                    <>Saved locally in <code>server/data/config.json</code></>
+                  )}
+                </p>
+              </div>
+              <button className="btn btn-sm" onClick={loadLights}>
+                <RefreshCw size={14} /> Bulbs
+              </button>
+            </div>
+
+            <div className="field">
+              <label>
+                LIFX Personal Access Token
+                <a
+                  href="https://cloud.lifx.com/settings"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Get token ↗
+                </a>
+              </label>
+              <div className="input-row">
+                <input
+                  className="input"
+                  type="password"
+                  placeholder={
+                    config?.hasToken
+                      ? `Saved (${config.maskedToken})`
+                      : 'Paste your LIFX token here...'
+                  }
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                />
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={handleSaveToken}
+                  disabled={!tokenInput.trim() || busy === 'token'}
+                >
+                  Save
+                </button>
+                {config?.tokenSource === 'ui' && (
+                  <button
+                    className="btn btn-sm"
+                    onClick={handleClearToken}
+                    disabled={busy === 'token'}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {config?.tokenSource === 'env' && (
+                <small>Loaded from your .env file (LIFX_API_TOKEN).</small>
+              )}
+            </div>
+
+            <div className="row-2">
+              <div className="field">
+                <label>Team</label>
+                <select
+                  className="select"
+                  value={config?.selectedTeamAbbr ?? 'KC'}
+                  onChange={(e) =>
+                    updateConfig({
+                      selectedTeamAbbr: e.target.value,
+                      followTeamAbbr: e.target.value,
+                      selectedGameId: null,
+                    })
+                  }
+                >
+                  {teams.map((t) => (
+                    <option key={t.abbreviation} value={t.abbreviation}>
+                      {t.displayName} ({t.abbreviation})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label>Target Bulbs</label>
+                <select
+                  className="select"
+                  value={config?.selector ?? 'all'}
+                  onChange={(e) => updateConfig({ selector: e.target.value })}
+                >
+                  {selectors.map((opt) => (
+                    <option key={opt.selector} value={opt.selector}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="row-2">
+              <div className="field">
+                <label>Base Light Color</label>
+                <select
+                  className="select"
+                  value={config?.baseColorMode ?? 'primary'}
+                  onChange={(e) =>
+                    updateConfig({
+                      baseColorMode: e.target.value as BaseColorMode,
+                    })
+                  }
+                >
+                  <option value="primary">Team Primary</option>
+                  <option value="secondary">Team Secondary</option>
+                  <option value="keep">Keep Current Color</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label>Poll Interval</label>
+                <select
+                  className="select"
+                  value={config?.pollIntervalSec ?? 15}
+                  onChange={(e) =>
+                    updateConfig({ pollIntervalSec: Number(e.target.value) })
+                  }
+                >
+                  <option value={10}>Every 10s</option>
+                  <option value={15}>Every 15s (recommended)</option>
+                  <option value={20}>Every 20s</option>
+                  <option value={30}>Every 30s</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>
+                <span>Brightness</span>
+                <span>{Math.round((config?.brightness ?? 0.75) * 100)}%</span>
+              </label>
+              <input
+                className="range"
+                type="range"
+                min={0.1}
+                max={1}
+                step={0.05}
+                value={config?.brightness ?? 0.75}
+                onChange={(e) =>
+                  updateConfig({ brightness: Number(e.target.value) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label>
+                <span>Broadcast Delay Offset</span>
+                <span>{config?.broadcastDelaySec ?? 0}s</span>
+              </label>
+              <input
+                className="range"
+                type="range"
+                min={0}
+                max={60}
+                step={1}
+                value={config?.broadcastDelaySec ?? 0}
+                onChange={(e) =>
+                  updateConfig({ broadcastDelaySec: Number(e.target.value) })
+                }
+              />
+              <small>
+                Delays score animations so lights don&apos;t spoil plays ahead
+                of your TV or stream.
+              </small>
+            </div>
+
+            <div className="field">
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={config?.autoApplyBaseColor ?? true}
+                  onChange={(e) =>
+                    updateConfig({ autoApplyBaseColor: e.target.checked })
+                  }
+                />
+                Apply team color automatically when Sync starts
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={config?.celebrateOpponentScore ?? false}
+                  onChange={(e) =>
+                    updateConfig({ celebrateOpponentScore: e.target.checked })
+                  }
+                />
+                Subtle dim pulse when the opponent scores
+              </label>
+            </div>
+          </div>
+
+          {/* Activity Log */}
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">
+                <Activity size={17} /> Event Log
+              </h2>
+              <span className="card-subtitle">
+                {status?.logs.length ?? 0} events
+              </span>
+            </div>
+
+            {(status?.pendingCelebrations.length ?? 0) > 0 && (
+              <div className="pending-box">
+                {status!.pendingCelebrations.map((p) => {
+                  const secLeft = Math.max(
+                    0,
+                    Math.ceil((p.triggerAt - now) / 1000),
+                  );
+                  return (
+                    <div key={p.id}>
+                      ⏳ Queued: <strong>{p.description}</strong> firing in{' '}
+                      <strong>{secLeft}s</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="log-list">
+              {(status?.logs ?? []).map((entry) => (
+                <div key={entry.id} className={`log-item ${entry.level}`}>
+                  <span className="log-time">{formatTime(entry.timestamp)}</span>
+                  <span>{entry.message}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,855 @@
+import { findTeamByAbbr, NFL_TEAMS, normalizeTeamAbbr } from './teams';
+import type {
+  BaseColorMode,
+  BulbPreviewState,
+  GameCompetitor,
+  GameState,
+  GameSummary,
+  LifxSelectorOption,
+  PendingCelebration,
+  PublicSyncConfig,
+  ScoreKind,
+  SyncLogEntry,
+  SyncStatus,
+  TeamInfo,
+} from './types';
+
+const STORAGE_KEY = 'lifx-football-sync-config-v1';
+const SCOREBOARD_URL =
+  'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
+const LIFX_BASE = 'https://api.lifx.com/v1';
+const MAX_LOGS = 60;
+
+interface StoredConfig {
+  lifxToken: string;
+  selector: string;
+  selectedTeamAbbr: string;
+  selectedGameId: string | null;
+  followTeamAbbr: string | null;
+  baseColorMode: BaseColorMode;
+  brightness: number;
+  broadcastDelaySec: number;
+  pollIntervalSec: number;
+  celebrateOpponentScore: boolean;
+  autoApplyBaseColor: boolean;
+  enabled: boolean;
+}
+
+const DEFAULT_CONFIG: StoredConfig = {
+  lifxToken: '',
+  selector: 'all',
+  selectedTeamAbbr: 'KC',
+  selectedGameId: null,
+  followTeamAbbr: 'KC',
+  baseColorMode: 'primary',
+  brightness: 0.75,
+  broadcastDelaySec: 0,
+  pollIntervalSec: 15,
+  celebrateOpponentScore: false,
+  autoApplyBaseColor: true,
+  enabled: false,
+};
+
+interface EspnCompetitorRaw {
+  homeAway?: 'home' | 'away';
+  score?: string;
+  winner?: boolean;
+  team?: {
+    id?: string;
+    abbreviation?: string;
+    displayName?: string;
+    shortDisplayName?: string;
+    name?: string;
+    location?: string;
+    color?: string;
+    alternateColor?: string;
+    logo?: string;
+  };
+}
+
+interface EspnEventRaw {
+  id: string;
+  name?: string;
+  shortName?: string;
+  date?: string;
+  status?: {
+    period?: number;
+    displayClock?: string;
+    type?: {
+      state?: GameState;
+      detail?: string;
+      shortDetail?: string;
+    };
+  };
+  competitions?: Array<{
+    venue?: { fullName?: string };
+    competitors?: EspnCompetitorRaw[];
+  }>;
+}
+
+interface LifxLightRaw {
+  id: string;
+  label: string;
+  connected: boolean;
+  group: { id: string; name: string };
+  location: { id: string; name: string };
+}
+
+function loadConfig(): StoredConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      return { ...DEFAULT_CONFIG, ...(JSON.parse(raw) as Partial<StoredConfig>) };
+    }
+  } catch {
+    // Ignore corrupt localStorage
+  }
+  return { ...DEFAULT_CONFIG };
+}
+
+function saveConfig(cfg: StoredConfig): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function maskToken(token: string): string {
+  if (!token) return '';
+  if (token.length <= 8) return '••••••••';
+  return `${token.slice(0, 4)}••••${token.slice(-4)}`;
+}
+
+function toPublicConfig(cfg: StoredConfig): PublicSyncConfig {
+  const { lifxToken, ...rest } = cfg;
+  const trimmed = lifxToken.trim();
+  return {
+    ...rest,
+    hasToken: trimmed.length > 0,
+    tokenSource: trimmed.length > 0 ? 'ui' : 'none',
+    maskedToken: maskToken(trimmed),
+  };
+}
+
+function normalizeHex(hex: string | undefined, fallback: string): string {
+  if (!hex) return fallback;
+  const clean = hex.replace(/^#/, '');
+  return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toUpperCase()}` : fallback;
+}
+
+function mapCompetitor(raw: EspnCompetitorRaw): GameCompetitor {
+  const abbr = normalizeTeamAbbr(raw.team?.abbreviation ?? 'NFL');
+  const known = findTeamByAbbr(abbr);
+
+  const team: TeamInfo = {
+    id: raw.team?.id,
+    abbreviation: abbr,
+    displayName: raw.team?.displayName ?? known?.displayName ?? abbr,
+    shortDisplayName:
+      raw.team?.shortDisplayName ?? known?.shortDisplayName ?? abbr,
+    name: raw.team?.name ?? known?.name ?? abbr,
+    location: raw.team?.location ?? known?.location ?? '',
+    primaryColor: known?.primaryColor ?? normalizeHex(raw.team?.color, '#E31837'),
+    secondaryColor:
+      known?.secondaryColor ?? normalizeHex(raw.team?.alternateColor, '#FFB81C'),
+    logo: raw.team?.logo,
+  };
+
+  return {
+    homeAway: raw.homeAway === 'home' ? 'home' : 'away',
+    team,
+    score: Number.parseInt(raw.score ?? '0', 10) || 0,
+    winner: raw.winner,
+  };
+}
+
+function classifyScoreDelta(delta: number): ScoreKind {
+  if (delta >= 6) return 'touchdown';
+  if (delta === 3) return 'field_goal';
+  if (delta === 2) return 'two_point';
+  if (delta === 1) return 'extra_point';
+  return 'generic';
+}
+
+function describeScore(kind: ScoreKind, teamName: string, delta: number): string {
+  switch (kind) {
+    case 'touchdown':
+      return `${teamName} TOUCHDOWN! (+${delta})`;
+    case 'field_goal':
+      return `${teamName} Field Goal! (+${delta})`;
+    case 'extra_point':
+      return `${teamName} Extra Point! (+${delta})`;
+    case 'two_point':
+      return `${teamName} 2-Point / Safety! (+${delta})`;
+    case 'safety':
+      return `${teamName} Safety! (+${delta})`;
+    case 'opponent_score':
+      return `Opponent scored (+${delta})`;
+    default:
+      return `${teamName} scored (+${delta})`;
+  }
+}
+
+class BrowserSyncEngine {
+  private config: StoredConfig;
+  private pollTimer: number | null = null;
+  private delayTimers = new Map<string, number>();
+  private previewTimer: number | null = null;
+  private lastScores = new Map<string, { home: number; away: number }>();
+  private cachedGames: GameSummary[] = [];
+  private activeGame: GameSummary | null = null;
+  private lastPollAt: string | null = null;
+  private lastError: string | null = null;
+  private pendingCelebrations: PendingCelebration[] = [];
+  private logs: SyncLogEntry[] = [];
+  private preview: BulbPreviewState;
+
+  constructor() {
+    this.config = loadConfig();
+    const team = this.getActiveTeam();
+    this.preview = {
+      color: team?.primaryColor ?? '#E31837',
+      secondaryColor: team?.secondaryColor ?? '#FFB81C',
+      brightness: this.config.brightness,
+      effect: 'solid',
+      effectLabel: 'Team Color Idle',
+      effectUntil: null,
+    };
+
+    this.addLog(
+      'info',
+      this.hasToken()
+        ? 'Static browser mode ready. LIFX token loaded from your browser storage.'
+        : 'Static browser mode ready (no token yet). Your LIFX token stays private in this browser.',
+    );
+
+    if (this.config.enabled) {
+      this.start();
+    }
+  }
+
+  private hasToken(): boolean {
+    return this.config.lifxToken.trim().length > 0;
+  }
+
+  private addLog(level: SyncLogEntry['level'], message: string): void {
+    this.logs.unshift({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: new Date().toISOString(),
+      level,
+      message,
+    });
+    if (this.logs.length > MAX_LOGS) {
+      this.logs.length = MAX_LOGS;
+    }
+  }
+
+  private async lifxRequest<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
+    const token = this.config.lifxToken.trim();
+    if (!token) {
+      throw new Error('LIFX API token is not configured.');
+    }
+
+    const res = await fetch(`${LIFX_BASE}${endpoint}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...(init.headers ?? {}),
+      },
+    });
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) detail = `${detail}: ${body.error}`;
+      } catch {
+        // Ignore parse errors
+      }
+      throw new Error(`LIFX API error (${detail})`);
+    }
+    return (await res.json()) as T;
+  }
+
+  getActiveTeam(): TeamInfo | null {
+    if (this.activeGame && this.config.followTeamAbbr) {
+      const target = normalizeTeamAbbr(this.config.followTeamAbbr);
+      if (this.activeGame.home.team.abbreviation === target) {
+        return this.activeGame.home.team;
+      }
+      if (this.activeGame.away.team.abbreviation === target) {
+        return this.activeGame.away.team;
+      }
+    }
+    return (
+      findTeamByAbbr(this.config.followTeamAbbr ?? this.config.selectedTeamAbbr) ??
+      findTeamByAbbr('KC') ??
+      null
+    );
+  }
+
+  private setPreviewSolid(): void {
+    const team = this.getActiveTeam();
+    const baseHex =
+      this.config.baseColorMode === 'secondary'
+        ? team?.secondaryColor ?? '#FFB81C'
+        : team?.primaryColor ?? '#E31837';
+
+    this.preview = {
+      color: baseHex,
+      secondaryColor:
+        this.config.baseColorMode === 'secondary'
+          ? team?.primaryColor ?? '#E31837'
+          : team?.secondaryColor ?? '#FFB81C',
+      brightness: this.config.brightness,
+      effect: 'solid',
+      effectLabel:
+        this.config.baseColorMode === 'keep'
+          ? 'Keeping Bulb Color'
+          : `${team?.shortDisplayName ?? 'Team'} ${this.config.baseColorMode === 'secondary' ? 'Secondary' : 'Primary'}`,
+      effectUntil: null,
+    };
+  }
+
+  private setPreviewEffect(
+    effect: BulbPreviewState['effect'],
+    label: string,
+    durationMs: number,
+    primaryHex: string,
+    secondaryHex: string,
+  ): void {
+    if (this.previewTimer !== null) {
+      window.clearTimeout(this.previewTimer);
+    }
+    this.preview = {
+      color: primaryHex,
+      secondaryColor: secondaryHex,
+      brightness: this.config.brightness,
+      effect,
+      effectLabel: label,
+      effectUntil: Date.now() + durationMs,
+    };
+    this.previewTimer = window.setTimeout(() => {
+      this.setPreviewSolid();
+    }, durationMs);
+  }
+
+  getStatus(): SyncStatus {
+    return {
+      running: this.pollTimer !== null,
+      lastPollAt: this.lastPollAt,
+      lastError: this.lastError,
+      activeGame: this.activeGame,
+      activeTeam: this.getActiveTeam(),
+      isDryRun: !this.hasToken(),
+      pendingCelebrations: this.pendingCelebrations,
+      preview: this.preview,
+      logs: this.logs,
+    };
+  }
+
+  getPublicConfig(): PublicSyncConfig {
+    return toPublicConfig(this.config);
+  }
+
+  async refreshGames(): Promise<GameSummary[]> {
+    const res = await fetch(SCOREBOARD_URL, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      throw new Error(`ESPN scoreboard error: HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { events?: EspnEventRaw[] };
+    const games: GameSummary[] = [];
+
+    for (const event of data.events ?? []) {
+      const comp = event.competitions?.[0];
+      const homeRaw = comp?.competitors?.find((c) => c.homeAway === 'home');
+      const awayRaw = comp?.competitors?.find((c) => c.homeAway === 'away');
+      if (!homeRaw || !awayRaw) continue;
+
+      games.push({
+        id: event.id,
+        name: event.name ?? '',
+        shortName: event.shortName ?? '',
+        date: event.date ?? '',
+        state: event.status?.type?.state ?? 'pre',
+        statusDetail: event.status?.type?.detail ?? 'Scheduled',
+        statusShortDetail: event.status?.type?.shortDetail ?? 'Scheduled',
+        period: event.status?.period ?? 0,
+        displayClock: event.status?.displayClock ?? '0:00',
+        home: mapCompetitor(homeRaw),
+        away: mapCompetitor(awayRaw),
+        venue: comp?.venue?.fullName,
+      });
+    }
+
+    const order: Record<GameState, number> = { in: 0, pre: 1, post: 2 };
+    games.sort((a, b) => {
+      const diff = order[a.state] - order[b.state];
+      return diff !== 0 ? diff : a.date.localeCompare(b.date);
+    });
+
+    this.cachedGames = games;
+    this.lastPollAt = new Date().toISOString();
+    this.lastError = null;
+
+    if (this.config.selectedGameId) {
+      this.activeGame = games.find((g) => g.id === this.config.selectedGameId) ?? null;
+    } else {
+      const target = normalizeTeamAbbr(this.config.selectedTeamAbbr);
+      this.activeGame =
+        games.find(
+          (g) =>
+            g.home.team.abbreviation === target ||
+            g.away.team.abbreviation === target,
+        ) ?? null;
+    }
+
+    return games;
+  }
+
+  async listSelectors(): Promise<{
+    selectors: LifxSelectorOption[];
+    isDryRun?: boolean;
+    error?: string;
+  }> {
+    if (!this.hasToken()) {
+      return {
+        selectors: [{ selector: 'all', label: 'All Lights (preview)', type: 'all' }],
+        isDryRun: true,
+      };
+    }
+
+    try {
+      const lights = await this.lifxRequest<LifxLightRaw[]>('/lights/all');
+      const options: LifxSelectorOption[] = [
+        { selector: 'all', label: `All Lights (${lights.length})`, type: 'all', count: lights.length },
+      ];
+      const locations = new Map<string, { name: string; count: number }>();
+      const groups = new Map<string, { name: string; count: number }>();
+
+      for (const l of lights) {
+        const loc = locations.get(l.location.id) ?? { name: l.location.name, count: 0 };
+        loc.count += 1;
+        locations.set(l.location.id, loc);
+
+        const grp = groups.get(l.group.id) ?? { name: l.group.name, count: 0 };
+        grp.count += 1;
+        groups.set(l.group.id, grp);
+      }
+
+      for (const [id, info] of locations.entries()) {
+        options.push({ selector: `location_id:${id}`, label: `Location: ${info.name} (${info.count})`, type: 'location', count: info.count });
+      }
+      for (const [id, info] of groups.entries()) {
+        options.push({ selector: `group_id:${id}`, label: `Group: ${info.name} (${info.count})`, type: 'group', count: info.count });
+      }
+      for (const l of lights) {
+        options.push({
+          selector: `id:${l.id}`,
+          label: `Light: ${l.label}${l.connected ? '' : ' (offline)'}`,
+          type: 'light',
+          connected: l.connected,
+        });
+      }
+      return { selectors: options, isDryRun: false };
+    } catch (err) {
+      return {
+        selectors: [{ selector: 'all', label: 'All Lights', type: 'all' }],
+        error: err instanceof Error ? err.message : 'Failed to reach LIFX API',
+      };
+    }
+  }
+
+  updateConfig(patch: Record<string, unknown>): {
+    config: PublicSyncConfig;
+    status: SyncStatus;
+  } {
+    const prevGameId = this.config.selectedGameId;
+    const prevInterval = this.config.pollIntervalSec;
+    const prevTeam = this.config.selectedTeamAbbr;
+
+    this.config = {
+      ...this.config,
+      ...(patch as Partial<StoredConfig>),
+    };
+
+    if (this.config.selectedGameId !== prevGameId) {
+      this.lastScores.clear();
+      this.activeGame =
+        this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
+    }
+
+    if (this.config.selectedTeamAbbr !== prevTeam && !('followTeamAbbr' in patch)) {
+      this.config.followTeamAbbr = this.config.selectedTeamAbbr;
+    }
+
+    saveConfig(this.config);
+
+    if (this.preview.effect === 'solid') {
+      this.setPreviewSolid();
+    }
+
+    if (this.pollTimer !== null && this.config.pollIntervalSec !== prevInterval) {
+      this.restartPollTimer();
+    }
+
+    return { config: this.getPublicConfig(), status: this.getStatus() };
+  }
+
+  private restartPollTimer(): void {
+    if (this.pollTimer !== null) {
+      window.clearInterval(this.pollTimer);
+    }
+    this.pollTimer = window.setInterval(() => {
+      void this.pollOnce();
+    }, this.config.pollIntervalSec * 1000);
+  }
+
+  start(): void {
+    this.config.enabled = true;
+    saveConfig(this.config);
+    this.restartPollTimer();
+    this.addLog(
+      'info',
+      `Sync started in browser (polling ESPN every ${this.config.pollIntervalSec}s, delay ${this.config.broadcastDelaySec}s).`,
+    );
+
+    if (this.config.autoApplyBaseColor && this.config.baseColorMode !== 'keep') {
+      void this.applyTeamColor().catch((err) => {
+        this.addLog('warn', `Could not apply base color: ${err.message}`);
+      });
+    }
+
+    void this.pollOnce();
+  }
+
+  stop(): void {
+    this.config.enabled = false;
+    saveConfig(this.config);
+    if (this.pollTimer !== null) {
+      window.clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    for (const timer of this.delayTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.delayTimers.clear();
+    this.pendingCelebrations = [];
+    this.addLog('info', 'Sync stopped.');
+  }
+
+  private async pollOnce(): Promise<void> {
+    try {
+      const games = await this.refreshGames();
+      const targetGame = this.config.selectedGameId
+        ? games.find((g) => g.id === this.config.selectedGameId)
+        : games.find((g) => {
+            const abbr = normalizeTeamAbbr(this.config.selectedTeamAbbr);
+            return (
+              g.home.team.abbreviation === abbr ||
+              g.away.team.abbreviation === abbr
+            );
+          });
+
+      if (!targetGame) return;
+      this.activeGame = targetGame;
+
+      const followAbbr = normalizeTeamAbbr(
+        this.config.followTeamAbbr ?? this.config.selectedTeamAbbr,
+      );
+      const prev = this.lastScores.get(targetGame.id);
+      this.lastScores.set(targetGame.id, {
+        home: targetGame.home.score,
+        away: targetGame.away.score,
+      });
+
+      if (!prev) {
+        this.addLog(
+          'info',
+          `Tracking ${targetGame.away.team.abbreviation} ${targetGame.away.score} - ${targetGame.home.score} ${targetGame.home.team.abbreviation} (${targetGame.statusShortDetail}).`,
+        );
+        return;
+      }
+
+      const homeDelta = targetGame.home.score - prev.home;
+      const awayDelta = targetGame.away.score - prev.away;
+
+      if (homeDelta > 0) {
+        const isFollowed = targetGame.home.team.abbreviation === followAbbr;
+        const kind = isFollowed ? classifyScoreDelta(homeDelta) : 'opponent_score';
+        if (isFollowed || this.config.celebrateOpponentScore) {
+          this.scheduleCelebration(targetGame, targetGame.home.team, kind, homeDelta);
+        }
+      }
+
+      if (awayDelta > 0) {
+        const isFollowed = targetGame.away.team.abbreviation === followAbbr;
+        const kind = isFollowed ? classifyScoreDelta(awayDelta) : 'opponent_score';
+        if (isFollowed || this.config.celebrateOpponentScore) {
+          this.scheduleCelebration(targetGame, targetGame.away.team, kind, awayDelta);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastError = msg;
+      this.addLog('error', `Scoreboard poll failed: ${msg}`);
+    }
+  }
+
+  scheduleCelebration(
+    game: GameSummary,
+    team: TeamInfo,
+    kind: ScoreKind,
+    pointsDelta: number,
+  ): void {
+    const delayMs = this.config.broadcastDelaySec * 1000;
+    const description = describeScore(kind, team.shortDisplayName, pointsDelta);
+    const newScore = `${game.away.team.abbreviation} ${game.away.score} - ${game.home.score} ${game.home.team.abbreviation}`;
+
+    if (delayMs === 0) {
+      this.addLog('score', `${description} (${newScore})`);
+      void this.triggerCelebration(kind, team);
+      return;
+    }
+
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this.pendingCelebrations.push({
+      id,
+      gameId: game.id,
+      teamAbbr: team.abbreviation,
+      scoreKind: kind,
+      pointsDelta,
+      newScore,
+      triggerAt: Date.now() + delayMs,
+      description,
+    });
+    this.addLog(
+      'score',
+      `${description} — queued for ${this.config.broadcastDelaySec}s broadcast delay.`,
+    );
+
+    const timer = window.setTimeout(() => {
+      this.delayTimers.delete(id);
+      this.pendingCelebrations = this.pendingCelebrations.filter((p) => p.id !== id);
+      void this.triggerCelebration(kind, team);
+    }, delayMs);
+
+    this.delayTimers.set(id, timer);
+  }
+
+  async applyTeamColor(): Promise<void> {
+    const team = this.getActiveTeam();
+    if (!team) return;
+    const colorHex =
+      this.config.baseColorMode === 'secondary'
+        ? team.secondaryColor
+        : team.primaryColor;
+
+    this.setPreviewSolid();
+
+    if (!this.hasToken()) {
+      this.addLog(
+        'lifx',
+        `[Preview] Set "${this.config.selector}" to ${team.shortDisplayName} (${colorHex}) at ${Math.round(this.config.brightness * 100)}%.`,
+      );
+      return;
+    }
+
+    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        power: 'on',
+        color: colorHex,
+        brightness: this.config.brightness,
+        duration: 0.75,
+      }),
+    });
+    this.addLog(
+      'lifx',
+      `Set "${this.config.selector}" to ${team.shortDisplayName} (${colorHex}) at ${Math.round(this.config.brightness * 100)}%.`,
+    );
+  }
+
+  async triggerCelebration(kind: ScoreKind, teamOverride?: TeamInfo): Promise<void> {
+    const team = teamOverride ?? this.getActiveTeam();
+    const primary = team?.primaryColor ?? '#E31837';
+    const secondary = team?.secondaryColor ?? '#FFB81C';
+    const teamName = team?.shortDisplayName ?? 'Team';
+    const sel = encodeURIComponent(this.config.selector);
+
+    if (kind === 'touchdown') {
+      this.setPreviewEffect('pulse', `${teamName} Touchdown!`, 6500, secondary, primary);
+      if (!this.hasToken()) {
+        this.addLog('lifx', `[Preview] Touchdown PULSE on "${this.config.selector}" (${secondary} ↔ ${primary}).`);
+        return;
+      }
+      await this.lifxRequest(`/lights/${sel}/effects/pulse`, {
+        method: 'POST',
+        body: JSON.stringify({
+          color: secondary,
+          from_color: primary,
+          period: 0.6,
+          cycles: 10,
+          persist: false,
+          power_on: true,
+        }),
+      });
+      this.addLog('lifx', `Triggered Touchdown PULSE on "${this.config.selector}".`);
+      return;
+    }
+
+    if (kind === 'field_goal') {
+      this.setPreviewEffect('breathe', `${teamName} Field Goal!`, 6000, secondary, primary);
+      if (!this.hasToken()) {
+        this.addLog('lifx', `[Preview] Field Goal BREATHE on "${this.config.selector}" (${secondary}).`);
+        return;
+      }
+      await this.lifxRequest(`/lights/${sel}/effects/breathe`, {
+        method: 'POST',
+        body: JSON.stringify({
+          color: secondary,
+          from_color: primary,
+          period: 1.5,
+          cycles: 4,
+          persist: false,
+          power_on: true,
+        }),
+      });
+      this.addLog('lifx', `Triggered Field Goal BREATHE on "${this.config.selector}".`);
+      return;
+    }
+
+    if (kind === 'opponent_score') {
+      this.setPreviewEffect('opponent', 'Opponent Score', 4000, '#334155', primary);
+      if (!this.hasToken()) {
+        this.addLog('lifx', `[Preview] Opponent score dim breathe on "${this.config.selector}".`);
+        return;
+      }
+      await this.lifxRequest(`/lights/${sel}/effects/breathe`, {
+        method: 'POST',
+        body: JSON.stringify({
+          color: '#334155',
+          period: 2.0,
+          cycles: 2,
+          persist: false,
+          power_on: true,
+        }),
+      });
+      this.addLog('lifx', `Triggered Opponent score breathe on "${this.config.selector}".`);
+      return;
+    }
+
+    this.setPreviewEffect('pulse', `${teamName} Score!`, 3200, secondary, primary);
+    if (!this.hasToken()) {
+      this.addLog('lifx', `[Preview] Score PULSE on "${this.config.selector}".`);
+      return;
+    }
+    await this.lifxRequest(`/lights/${sel}/effects/pulse`, {
+      method: 'POST',
+      body: JSON.stringify({
+        color: secondary,
+        from_color: primary,
+        period: 0.75,
+        cycles: 4,
+        persist: false,
+        power_on: true,
+      }),
+    });
+    this.addLog('lifx', `Triggered Score PULSE on "${this.config.selector}".`);
+  }
+
+  async stopEffects(): Promise<void> {
+    if (this.previewTimer !== null) {
+      window.clearTimeout(this.previewTimer);
+      this.previewTimer = null;
+    }
+    this.setPreviewSolid();
+    if (!this.hasToken()) {
+      this.addLog('lifx', `[Preview] Stopped effects on "${this.config.selector}".`);
+      return;
+    }
+    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/effects/off`, {
+      method: 'POST',
+      body: JSON.stringify({ power_off: false }),
+    });
+    this.addLog('lifx', `Stopped active effects on "${this.config.selector}".`);
+  }
+
+  simulateScore(kind: ScoreKind): void {
+    const team = this.getActiveTeam();
+    if (!team) return;
+    const points =
+      kind === 'touchdown' ? 6 : kind === 'field_goal' ? 3 : kind === 'extra_point' ? 1 : 2;
+    const fakeGame: GameSummary = this.activeGame ?? {
+      id: 'sim-game',
+      name: `${team.displayName} (Simulated)`,
+      shortName: `${team.abbreviation} SIM`,
+      date: new Date().toISOString(),
+      state: 'in',
+      statusDetail: 'Simulated',
+      statusShortDetail: 'SIM Q4 1:42',
+      period: 4,
+      displayClock: '1:42',
+      home: { homeAway: 'home', team, score: points },
+      away: { homeAway: 'away', team, score: 0 },
+    };
+    this.scheduleCelebration(fakeGame, team, kind, points);
+  }
+}
+
+let singleton: BrowserSyncEngine | null = null;
+function getEngine(): BrowserSyncEngine {
+  if (!singleton) {
+    singleton = new BrowserSyncEngine();
+  }
+  return singleton;
+}
+
+export const browserApi = {
+  getTeams: async () => ({ teams: NFL_TEAMS }),
+  getStatus: async () => ({
+    status: getEngine().getStatus(),
+    config: getEngine().getPublicConfig(),
+  }),
+  updateConfig: async (patch: Record<string, unknown>) =>
+    getEngine().updateConfig(patch),
+  getGames: async () => {
+    const games = await getEngine().refreshGames();
+    return { games, status: getEngine().getStatus() };
+  },
+  getLights: async () => getEngine().listSelectors(),
+  startSync: async () => {
+    getEngine().start();
+    return {
+      status: getEngine().getStatus(),
+      config: getEngine().getPublicConfig(),
+    };
+  },
+  stopSync: async () => {
+    getEngine().stop();
+    return {
+      status: getEngine().getStatus(),
+      config: getEngine().getPublicConfig(),
+    };
+  },
+  applyTeamColor: async () => {
+    await getEngine().applyTeamColor();
+    return { ok: true, status: getEngine().getStatus() };
+  },
+  testCelebration: async (kind: ScoreKind) => {
+    await getEngine().triggerCelebration(kind);
+    return { ok: true, status: getEngine().getStatus() };
+  },
+  stopEffects: async () => {
+    await getEngine().stopEffects();
+    return { ok: true, status: getEngine().getStatus() };
+  },
+  simulateScore: async (kind: ScoreKind) => {
+    getEngine().simulateScore(kind);
+    return { ok: true, status: getEngine().getStatus() };
+  },
+};

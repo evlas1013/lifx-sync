@@ -1,0 +1,111 @@
+export interface TeamInfo {
+  id?: string;
+  abbreviation: string;
+  displayName: string;
+  shortDisplayName: string;
+  name: string;
+  location: string;
+  primaryColor: string;
+  secondaryColor: string;
+  logo?: string;
+}
+
+export interface GameCompetitor {
+  homeAway: 'home' | 'away';
+  team: TeamInfo;
+  score: number;
+  winner?: boolean;
+}
+
+export type GameState = 'pre' | 'in' | 'post';
+
+export interface GameSummary {
+  id: string;
+  name: string;
+  shortName: string;
+  date: string;
+  state: GameState;
+  statusDetail: string;
+  statusShortDetail: string;
+  period: number;
+  displayClock: string;
+  home: GameCompetitor;
+  away: GameCompetitor;
+  venue?: string;
+}
+
+export interface LifxSelectorOption {
+  selector: string;
+  label: string;
+  type: 'all' | 'location' | 'group' | 'light';
+  count?: number;
+  connected?: boolean;
+}
+
+export type BaseColorMode = 'primary' | 'secondary' | 'keep';
+
+export type ScoreKind =
+  | 'touchdown'
+  | 'field_goal'
+  | 'extra_point'
+  | 'two_point'
+  | 'safety'
+  | 'generic'
+  | 'opponent_score';
+
+export interface PublicSyncConfig {
+  selector: string;
+  selectedTeamAbbr: string;
+  selectedGameId: string | null;
+  followTeamAbbr: string | null;
+  baseColorMode: BaseColorMode;
+  brightness: number;
+  broadcastDelaySec: number;
+  pollIntervalSec: number;
+  celebrateOpponentScore: boolean;
+  autoApplyBaseColor: boolean;
+  enabled: boolean;
+  hasToken: boolean;
+  tokenSource: 'env' | 'ui' | 'none';
+  maskedToken: string;
+}
+
+export interface BulbPreviewState {
+  color: string;
+  secondaryColor: string;
+  brightness: number;
+  effect: 'solid' | 'pulse' | 'breathe' | 'opponent';
+  effectLabel: string;
+  effectUntil: number | null;
+}
+
+export interface SyncLogEntry {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'score' | 'lifx' | 'warn' | 'error';
+  message: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface PendingCelebration {
+  id: string;
+  gameId: string;
+  teamAbbr: string;
+  scoreKind: ScoreKind;
+  pointsDelta: number;
+  newScore: string;
+  triggerAt: number;
+  description: string;
+}
+
+export interface SyncStatus {
+  running: boolean;
+  lastPollAt: string | null;
+  lastError: string | null;
+  activeGame: GameSummary | null;
+  activeTeam: TeamInfo | null;
+  isDryRun: boolean;
+  pendingCelebrations: PendingCelebration[];
+  preview: BulbPreviewState;
+  logs: SyncLogEntry[];
+}

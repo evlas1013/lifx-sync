@@ -1,0 +1,9 @@
+node_modules/
+dist/
+server/dist/
+client/dist/
+.env
+lifx-token
+server/data/config.json
+*.log
+*.tsbuildinfo

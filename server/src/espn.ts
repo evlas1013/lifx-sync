@@ -1,0 +1,142 @@
+import { findTeamByAbbr, normalizeTeamAbbr } from './teams.js';
+import type { GameCompetitor, GameState, GameSummary, TeamInfo } from './types.js';
+
+const SCOREBOARD_URL =
+  'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
+
+interface EspnTeamRaw {
+  id?: string;
+  abbreviation?: string;
+  displayName?: string;
+  shortDisplayName?: string;
+  name?: string;
+  location?: string;
+  color?: string;
+  alternateColor?: string;
+  logo?: string;
+}
+
+interface EspnCompetitorRaw {
+  homeAway?: 'home' | 'away';
+  score?: string;
+  winner?: boolean;
+  team?: EspnTeamRaw;
+}
+
+interface EspnEventRaw {
+  id: string;
+  name?: string;
+  shortName?: string;
+  date?: string;
+  status?: {
+    period?: number;
+    displayClock?: string;
+    type?: {
+      state?: GameState;
+      detail?: string;
+      shortDetail?: string;
+    };
+  };
+  competitions?: Array<{
+    venue?: {
+      fullName?: string;
+    };
+    competitors?: EspnCompetitorRaw[];
+  }>;
+}
+
+interface EspnScoreboardResponse {
+  events?: EspnEventRaw[];
+}
+
+function normalizeHex(hex: string | undefined, fallback: string): string {
+  if (!hex) return fallback;
+  const clean = hex.replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return `#${clean.toUpperCase()}`;
+  }
+  return fallback;
+}
+
+function mapCompetitor(raw: EspnCompetitorRaw): GameCompetitor {
+  const abbr = normalizeTeamAbbr(raw.team?.abbreviation ?? 'NFL');
+  const known = findTeamByAbbr(abbr);
+
+  const team: TeamInfo = {
+    id: raw.team?.id,
+    abbreviation: abbr,
+    displayName: raw.team?.displayName ?? known?.displayName ?? abbr,
+    shortDisplayName:
+      raw.team?.shortDisplayName ?? known?.shortDisplayName ?? abbr,
+    name: raw.team?.name ?? known?.name ?? abbr,
+    location: raw.team?.location ?? known?.location ?? '',
+    primaryColor:
+      known?.primaryColor ?? normalizeHex(raw.team?.color, '#E31837'),
+    secondaryColor:
+      known?.secondaryColor ??
+      normalizeHex(raw.team?.alternateColor, '#FFB81C'),
+    logo: raw.team?.logo,
+  };
+
+  return {
+    homeAway: raw.homeAway === 'home' ? 'home' : 'away',
+    team,
+    score: Number.parseInt(raw.score ?? '0', 10) || 0,
+    winner: raw.winner,
+  };
+}
+
+export async function fetchNflScoreboard(date?: string): Promise<GameSummary[]> {
+  const url = date
+    ? `${SCOREBOARD_URL}?dates=${encodeURIComponent(date)}`
+    : SCOREBOARD_URL;
+
+  const response = await fetch(url, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'LIFX-Football-Sync/1.0',
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`ESPN scoreboard error: HTTP ${response.status}`);
+  }
+
+  const data = (await response.json()) as EspnScoreboardResponse;
+  const events = data.events ?? [];
+
+  const games: GameSummary[] = [];
+
+  for (const event of events) {
+    const competition = event.competitions?.[0];
+    const competitors = competition?.competitors ?? [];
+    const homeRaw = competitors.find((c) => c.homeAway === 'home');
+    const awayRaw = competitors.find((c) => c.homeAway === 'away');
+    if (!homeRaw || !awayRaw) continue;
+
+    games.push({
+      id: event.id,
+      name: event.name ?? `${awayRaw.team?.displayName ?? ''} at ${homeRaw.team?.displayName ?? ''}`,
+      shortName: event.shortName ?? '',
+      date: event.date ?? '',
+      state: event.status?.type?.state ?? 'pre',
+      statusDetail: event.status?.type?.detail ?? 'Scheduled',
+      statusShortDetail: event.status?.type?.shortDetail ?? 'Scheduled',
+      period: event.status?.period ?? 0,
+      displayClock: event.status?.displayClock ?? '0:00',
+      home: mapCompetitor(homeRaw),
+      away: mapCompetitor(awayRaw),
+      venue: competition?.venue?.fullName,
+    });
+  }
+
+  // Sort live games first, then upcoming, then final
+  const order: Record<GameState, number> = { in: 0, pre: 1, post: 2 };
+  games.sort((a, b) => {
+    const diff = order[a.state] - order[b.state];
+    if (diff !== 0) return diff;
+    return a.date.localeCompare(b.date);
+  });
+
+  return games;
+}
