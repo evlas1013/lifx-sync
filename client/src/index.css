@@ -189,6 +189,42 @@ select {
   font-size: 0.88rem;
 }
 
+.tabs-bar {
+  display: inline-flex;
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+}
+
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.tab-btn:hover {
+  color: var(--text);
+}
+
+.tab-btn.active {
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
 .grid {
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;
@@ -401,7 +437,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 460px;
+  max-height: 640px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -640,6 +676,30 @@ select {
   max-height: 290px;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.log-list-tall {
+  max-height: 540px;
+}
+
+.lag-bar-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 20px;
+}
+
+.lag-bar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lag-bar-title {
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .log-item {

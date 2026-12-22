@@ -5,7 +5,6 @@ import {
   KeyRound,
   Lightbulb,
   Palette,
-  Play,
   RefreshCw,
   Square,
   Trophy,
@@ -89,6 +88,9 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [activeTab, setActiveTab] = useState<
+    'dashboard' | 'settings' | 'logs' | 'preview'
+  >('dashboard');
 
   const loadLights = useCallback(async () => {
     try {
@@ -331,14 +333,16 @@ export default function App() {
             {status?.running ? 'Syncing Live' : 'Sync Idle'}
           </span>
 
-          <button
-            className={`btn ${status?.running ? 'btn-stop' : 'btn-primary'}`}
-            onClick={handleToggleSync}
-            disabled={busy === 'sync'}
-          >
-            {status?.running ? <Square size={15} /> : <Play size={15} />}
-            {status?.running ? 'Stop Sync' : 'Start Sync'}
-          </button>
+          {status?.running && (
+            <button
+              className="btn btn-stop"
+              onClick={handleToggleSync}
+              disabled={busy === 'sync'}
+            >
+              <Square size={15} />
+              Stop Sync
+            </button>
+          )}
         </div>
       </header>
 
@@ -351,11 +355,198 @@ export default function App() {
         </div>
       )}
 
-      <main className="grid">
-        {/* LEFT COLUMN */}
-        <section className="stack">
+      <nav className="tabs-bar" aria-label="Dashboard views">
+        <button
+          className={`tab-btn ${activeTab === 'dashboard' ? 'active' : ''}`}
+          onClick={() => setActiveTab('dashboard')}
+        >
+          <Trophy size={15} /> Dashboard
+        </button>
+        <button
+          className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`}
+          onClick={() => setActiveTab('settings')}
+        >
+          <KeyRound size={15} /> Settings
+        </button>
+        <button
+          className={`tab-btn ${activeTab === 'logs' ? 'active' : ''}`}
+          onClick={() => setActiveTab('logs')}
+        >
+          <Activity size={15} /> Event Log
+        </button>
+        <button
+          className={`tab-btn ${activeTab === 'preview' ? 'active' : ''}`}
+          onClick={() => setActiveTab('preview')}
+        >
+          <Zap size={15} /> Preview &amp; Tests
+        </button>
+      </nav>
+
+      {activeTab === 'dashboard' && (
+        <main className="stack">
+          <section className="card lag-bar-card">
+            <div className="lag-bar-info">
+              <div className="lag-bar-title">
+                {status?.activeGame
+                  ? `${status.activeGame.away.team.abbreviation} ${status.activeGame.away.score} - ${status.activeGame.home.score} ${status.activeGame.home.team.abbreviation} · ${status.activeGame.statusShortDetail}`
+                  : `Following ${activeTeam.displayName}`}
+              </div>
+              <div className="card-subtitle">
+                Current TV delay offset:{' '}
+                <strong>{config?.broadcastDelaySec ?? 0}s</strong>
+                {status?.lastScoreEvent
+                  ? ` · Last score: ${status.lastScoreEvent.label}`
+                  : ' · Waiting for a scoring play to auto-sync lag'}
+              </div>
+            </div>
+
+            <button
+              className="btn auto-lag-btn"
+              onClick={() => handleAutoSyncLag()}
+              disabled={!status?.lastScoreEvent || busy === 'lag'}
+              title={
+                status?.lastScoreEvent
+                  ? `Measure time since: ${status.lastScoreEvent.label}`
+                  : 'Wait for a scoring play to auto-sync TV lag'
+              }
+            >
+              <Clock size={15} />
+              {status?.lastScoreEvent
+                ? `Update Lag · Saw It on TV (${Math.min(
+                    120,
+                    Math.max(
+                      0,
+                      Math.round(
+                        (now - status.lastScoreEvent.detectedAt) / 1000,
+                      ),
+                    ),
+                  )}s ago)`
+                : 'Update Lag'}
+            </button>
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  <Trophy size={17} /> NFL Scoreboard
+                </h2>
+                <p className="card-subtitle">
+                  {status?.lastPollAt
+                    ? `Updated ${formatTime(status.lastPollAt)} via ESPN`
+                    : 'Loading ESPN live scoreboard...'}
+                </p>
+              </div>
+              <button className="btn btn-sm" onClick={loadGames}>
+                <RefreshCw size={14} /> Refresh
+              </button>
+            </div>
+
+            {games.length === 0 ? (
+              <div className="empty-state">
+                No games returned by ESPN right now. You can pick any team in
+                Settings or test celebrations in Preview &amp; Tests.
+              </div>
+            ) : (
+              <div className="games-list">
+                {(() => {
+                  const grouped = groupGames(games);
+                  const sections: Array<{
+                    key: string;
+                    title: string;
+                    items: GameSummary[];
+                  }> = [
+                    { key: 'today', title: "Today's Games", items: grouped.today },
+                    { key: 'future', title: 'Future Games', items: grouped.future },
+                    { key: 'past', title: 'Past Games', items: grouped.past },
+                  ].filter((section) => section.items.length > 0);
+
+                  return sections.map((section) => (
+                    <div key={section.key} className="games-section">
+                      <div className={`games-section-header ${section.key}`}>
+                        <span>{section.title}</span>
+                        <span className="games-section-count">
+                          {section.items.length}
+                        </span>
+                      </div>
+
+                      {section.items.map((game) => {
+                        const selected = config?.selectedGameId === game.id;
+                        const followHome =
+                          selected &&
+                          config?.followTeamAbbr === game.home.team.abbreviation;
+                        const followAway =
+                          selected &&
+                          config?.followTeamAbbr === game.away.team.abbreviation;
+
+                        return (
+                          <div
+                            key={game.id}
+                            className={`game-row ${selected ? 'selected' : ''}`}
+                            onClick={() => handleSelectGame(game)}
+                          >
+                            <div className="game-meta">
+                              <span>{game.venue ?? game.shortName}</span>
+                              <span className={`badge-state ${game.state}`}>
+                                {game.state === 'in' ? 'LIVE · ' : ''}
+                                {game.statusShortDetail}
+                              </span>
+                            </div>
+
+                            {[game.away, game.home].map((side) => {
+                              const isFollowed =
+                                side.homeAway === 'home' ? followHome : followAway;
+                              return (
+                                <div key={side.team.abbreviation} className="team-line">
+                                  {side.team.logo ? (
+                                    <img
+                                      src={side.team.logo}
+                                      alt={side.team.abbreviation}
+                                      className="team-logo"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="team-color-dot"
+                                      style={{ background: side.team.primaryColor }}
+                                    />
+                                  )}
+                                  <span className="team-name">
+                                    {side.team.displayName}
+                                  </span>
+                                  <button
+                                    className={`follow-chip ${
+                                      isFollowed ? 'active' : ''
+                                    }`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleSelectGame(
+                                        game,
+                                        side.team.abbreviation,
+                                      );
+                                    }}
+                                  >
+                                    {isFollowed ? 'Following' : 'Follow'}
+                                  </button>
+                                  <span className="team-score">{side.score}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ));
+                })()}
+              </div>
+            )}
+          </section>
+        </main>
+      )}
+
+      {activeTab === 'preview' && (
+        <main className="stack">
           {/* Bulb Preview & Celebration Tester */}
-          <div className="card">
+          <section className="card">
             <div className="card-header">
               <div>
                 <h2 className="card-title">
@@ -460,128 +651,65 @@ export default function App() {
                 <Clock size={14} /> Simulate TD
               </button>
             </div>
-          </div>
+          </section>
+        </main>
+      )}
 
-          {/* Live Scoreboard Picker */}
-          <div className="card">
+      {activeTab === 'logs' && (
+        <main className="stack">
+          <section className="card">
             <div className="card-header">
-              <div>
-                <h2 className="card-title">
-                  <Trophy size={17} /> NFL Scoreboard
-                </h2>
-                <p className="card-subtitle">
-                  {status?.lastPollAt
-                    ? `Updated ${formatTime(status.lastPollAt)} via ESPN`
-                    : 'Loading ESPN live scoreboard...'}
-                </p>
-              </div>
-              <button className="btn btn-sm" onClick={loadGames}>
-                <RefreshCw size={14} /> Refresh
-              </button>
+              <h2 className="card-title">
+                <Activity size={17} /> Event Log
+              </h2>
+              <span className="card-subtitle">
+                {status?.logs.length ?? 0} events
+              </span>
             </div>
 
-            {games.length === 0 ? (
-              <div className="empty-state">
-                No games returned by ESPN right now. You can still pick a team on
-                the right and test celebrations anytime!
-              </div>
-            ) : (
-              <div className="games-list">
-                {(() => {
-                  const grouped = groupGames(games);
-                  const sections: Array<{
-                    key: string;
-                    title: string;
-                    items: GameSummary[];
-                  }> = [
-                    { key: 'today', title: "Today's Games", items: grouped.today },
-                    { key: 'future', title: 'Future Games', items: grouped.future },
-                    { key: 'past', title: 'Past Games', items: grouped.past },
-                  ].filter((section) => section.items.length > 0);
-
-                  return sections.map((section) => (
-                    <div key={section.key} className="games-section">
-                      <div className={`games-section-header ${section.key}`}>
-                        <span>{section.title}</span>
-                        <span className="games-section-count">
-                          {section.items.length}
-                        </span>
-                      </div>
-
-                      {section.items.map((game) => {
-                        const selected = config?.selectedGameId === game.id;
-                        const followHome =
-                          selected &&
-                          config?.followTeamAbbr === game.home.team.abbreviation;
-                        const followAway =
-                          selected &&
-                          config?.followTeamAbbr === game.away.team.abbreviation;
-
-                        return (
-                          <div
-                            key={game.id}
-                            className={`game-row ${selected ? 'selected' : ''}`}
-                            onClick={() => handleSelectGame(game)}
-                          >
-                            <div className="game-meta">
-                              <span>{game.venue ?? game.shortName}</span>
-                              <span className={`badge-state ${game.state}`}>
-                                {game.state === 'in' ? 'LIVE · ' : ''}
-                                {game.statusShortDetail}
-                              </span>
-                            </div>
-
-                            {[game.away, game.home].map((side) => {
-                              const isFollowed =
-                                side.homeAway === 'home' ? followHome : followAway;
-                              return (
-                                <div key={side.team.abbreviation} className="team-line">
-                                  {side.team.logo ? (
-                                    <img
-                                      src={side.team.logo}
-                                      alt={side.team.abbreviation}
-                                      className="team-logo"
-                                    />
-                                  ) : (
-                                    <span
-                                      className="team-color-dot"
-                                      style={{ background: side.team.primaryColor }}
-                                    />
-                                  )}
-                                  <span className="team-name">
-                                    {side.team.displayName}
-                                  </span>
-                                  <button
-                                    className={`follow-chip ${
-                                      isFollowed ? 'active' : ''
-                                    }`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void handleSelectGame(
-                                        game,
-                                        side.team.abbreviation,
-                                      );
-                                    }}
-                                  >
-                                    {isFollowed ? 'Following' : 'Follow'}
-                                  </button>
-                                  <span className="team-score">{side.score}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })}
+            {(status?.pendingCelebrations.length ?? 0) > 0 && (
+              <div className="pending-box">
+                {status!.pendingCelebrations.map((p) => {
+                  const secLeft = Math.max(
+                    0,
+                    Math.ceil((p.triggerAt - now) / 1000),
+                  );
+                  return (
+                    <div key={p.id}>
+                      ⏳ Queued: <strong>{p.description}</strong> firing in{' '}
+                      <strong>{secLeft}s</strong>
                     </div>
-                  ));
-                })()}
+                  );
+                })}
               </div>
             )}
-          </div>
-        </section>
 
-        {/* RIGHT COLUMN */}
-        <section className="stack">
+            <div className="log-list log-list-tall">
+              {(status?.logs ?? []).map((entry) => (
+                <div key={entry.id} className={`log-item ${entry.level}`}>
+                  <span className="log-time">{formatTime(entry.timestamp)}</span>
+                  <span>{entry.message}</span>
+                  {entry.level === 'score' && entry.detectedAt && (
+                    <button
+                      className="btn btn-sm auto-lag-btn"
+                      onClick={() =>
+                        handleAutoSyncLag(entry.detectedAt, entry.message)
+                      }
+                      disabled={busy === 'lag'}
+                      title="Set Broadcast Delay Offset to the time elapsed since this play appeared"
+                    >
+                      Sync Lag
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        </main>
+      )}
+
+      {activeTab === 'settings' && (
+        <main className="stack">
           {/* LIFX Connection & Settings */}
           <div className="card">
             <div className="card-header">
@@ -809,58 +937,8 @@ export default function App() {
               </label>
             </div>
           </div>
-
-          {/* Activity Log */}
-          <div className="card">
-            <div className="card-header">
-              <h2 className="card-title">
-                <Activity size={17} /> Event Log
-              </h2>
-              <span className="card-subtitle">
-                {status?.logs.length ?? 0} events
-              </span>
-            </div>
-
-            {(status?.pendingCelebrations.length ?? 0) > 0 && (
-              <div className="pending-box">
-                {status!.pendingCelebrations.map((p) => {
-                  const secLeft = Math.max(
-                    0,
-                    Math.ceil((p.triggerAt - now) / 1000),
-                  );
-                  return (
-                    <div key={p.id}>
-                      ⏳ Queued: <strong>{p.description}</strong> firing in{' '}
-                      <strong>{secLeft}s</strong>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="log-list">
-              {(status?.logs ?? []).map((entry) => (
-                <div key={entry.id} className={`log-item ${entry.level}`}>
-                  <span className="log-time">{formatTime(entry.timestamp)}</span>
-                  <span>{entry.message}</span>
-                  {entry.level === 'score' && entry.detectedAt && (
-                    <button
-                      className="btn btn-sm auto-lag-btn"
-                      onClick={() =>
-                        handleAutoSyncLag(entry.detectedAt, entry.message)
-                      }
-                      disabled={busy === 'lag'}
-                      title="Set Broadcast Delay Offset to the time elapsed since this play appeared"
-                    >
-                      Sync Lag
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      </main>
+        </main>
+      )}
     </div>
   );
 }
