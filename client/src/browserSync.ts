@@ -198,6 +198,7 @@ class BrowserSyncEngine {
   private delayTimers = new Map<string, number>();
   private previewTimer: number | null = null;
   private lastScores = new Map<string, { home: number; away: number }>();
+  private lastGameStates = new Map<string, GameState>();
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
@@ -506,6 +507,7 @@ class BrowserSyncEngine {
 
     if (this.config.selectedGameId !== prevGameId) {
       this.lastScores.clear();
+      this.lastGameStates.clear();
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -526,7 +528,9 @@ class BrowserSyncEngine {
       this.setPreviewSolid();
     }
 
-    if ((teamChanged || colorModeChanged) && this.config.baseColorMode !== 'keep') {
+    if (teamChanged && this.pollTimer === null) {
+      this.start();
+    } else if ((teamChanged || colorModeChanged) && this.config.baseColorMode !== 'keep') {
       void this.applyTeamColor().catch((err) => {
         this.addLog(
           'warn',
@@ -604,10 +608,27 @@ class BrowserSyncEngine {
         this.config.followTeamAbbr ?? this.config.selectedTeamAbbr,
       );
       const prev = this.lastScores.get(targetGame.id);
+      const prevState = this.lastGameStates.get(targetGame.id);
       this.lastScores.set(targetGame.id, {
         home: targetGame.home.score,
         away: targetGame.away.score,
       });
+      this.lastGameStates.set(targetGame.id, targetGame.state);
+
+      if (prevState && prevState !== 'post' && targetGame.state === 'post') {
+        this.addLog(
+          'info',
+          `Game FINAL (${targetGame.away.team.abbreviation} ${targetGame.away.score} - ${targetGame.home.score} ${targetGame.home.team.abbreviation}). Stopping sync and resetting lights to 75% white.`,
+        );
+        this.stop();
+        void this.resetLightsToWhite().catch((err) => {
+          this.addLog(
+            'warn',
+            `Could not reset lights to white: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+        return;
+      }
 
       if (!prev) {
         this.addLog(
@@ -928,6 +949,39 @@ class BrowserSyncEngine {
     }
     await this.runSplitEffect('breathe', activeTeam, 1.1, 3);
     this.addLog('lifx', `Triggered Score FADE on "${this.config.selector}".`);
+  }
+
+  async resetLightsToWhite(): Promise<void> {
+    this.preview = {
+      color: '#FFF4E0',
+      secondaryColor: '#FFFFFF',
+      brightness: 0.75,
+      effect: 'solid',
+      effectLabel: 'Game Final · 75% White',
+      effectUntil: null,
+    };
+
+    if (!this.hasToken()) {
+      this.addLog(
+        'lifx',
+        `[Preview] Reset "${this.config.selector}" to 75% white light (kelvin:3500).`,
+      );
+      return;
+    }
+
+    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        power: 'on',
+        color: 'kelvin:3500 saturation:0',
+        brightness: 0.75,
+        duration: 1.5,
+      }),
+    });
+    this.addLog(
+      'lifx',
+      `Reset "${this.config.selector}" to 75% white light (kelvin:3500).`,
+    );
   }
 
   async stopEffects(): Promise<void> {
