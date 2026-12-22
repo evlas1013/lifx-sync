@@ -327,12 +327,18 @@ select {
 
 @keyframes lifx-opponent {
   0%, 100% {
+    background: var(--bulb-secondary, #0f172a);
     opacity: 0.28;
-    filter: saturate(0.2);
+    transform: scale(0.92);
+    box-shadow: 0 0 12px var(--bulb-secondary, #0f172a);
   }
   50% {
-    opacity: 0.85;
-    filter: saturate(1);
+    background: var(--bulb-color, #fb4f14);
+    opacity: 0.65;
+    transform: scale(1);
+    box-shadow:
+      0 0 26px var(--bulb-color, #fb4f14),
+      0 0 54px color-mix(in srgb, var(--bulb-color, #fb4f14) 55%, transparent);
   }
 }
 

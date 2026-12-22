@@ -735,7 +735,7 @@ export default function App() {
                     updateConfig({ celebrateOpponentScore: e.target.checked })
                   }
                 />
-                Subtle dim pulse when the opponent scores
+                Dim and pulse in opponent&apos;s colors when they score
               </label>
             </div>
           </div>

@@ -297,6 +297,21 @@ class BrowserSyncEngine {
     );
   }
 
+  getOpponentTeam(): TeamInfo | null {
+    const active = this.getActiveTeam();
+    if (this.activeGame && active) {
+      const target = normalizeTeamAbbr(active.abbreviation);
+      if (this.activeGame.home.team.abbreviation === target) {
+        return this.activeGame.away.team;
+      }
+      if (this.activeGame.away.team.abbreviation === target) {
+        return this.activeGame.home.team;
+      }
+    }
+    const fallbackAbbr = active?.abbreviation === 'DEN' ? 'KC' : 'DEN';
+    return findTeamByAbbr(fallbackAbbr) ?? null;
+  }
+
   private setPreviewSolid(): void {
     const team = this.getActiveTeam();
     const baseHex =
@@ -800,22 +815,41 @@ class BrowserSyncEngine {
     }
 
     if (kind === 'opponent_score') {
-      this.setPreviewEffect('opponent', 'Opponent Score', 4000, '#334155', primary);
+      const opponent = teamOverride ?? this.getOpponentTeam();
+      const oppPrimary = opponent?.primaryColor ?? '#334155';
+      const oppSecondary = opponent?.secondaryColor ?? '#0F172A';
+      const oppName = opponent?.shortDisplayName ?? 'Opponent';
+      const dimBrightness = Math.max(0.15, Math.min(0.4, this.config.brightness * 0.45));
+
+      this.setPreviewEffect(
+        'opponent',
+        `${oppName} Score!`,
+        4800,
+        oppPrimary,
+        oppSecondary,
+      );
       if (!this.hasToken()) {
-        this.addLog('lifx', `[Preview] Opponent score dim breathe on "${this.config.selector}".`);
+        this.addLog(
+          'lifx',
+          `[Preview] Opponent score DIM PULSE on "${this.config.selector}" (${oppName}: ${oppPrimary} ↔ ${oppSecondary} at ${Math.round(dimBrightness * 100)}%).`,
+        );
         return;
       }
-      await this.lifxRequest(`/lights/${sel}/effects/breathe`, {
+      await this.lifxRequest(`/lights/${sel}/effects/pulse`, {
         method: 'POST',
         body: JSON.stringify({
-          color: '#334155',
-          period: 2.0,
-          cycles: 2,
+          color: `${oppPrimary} brightness:${dimBrightness.toFixed(2)}`,
+          from_color: `${oppSecondary} brightness:0.12`,
+          period: 1.2,
+          cycles: 4,
           persist: false,
           power_on: true,
         }),
       });
-      this.addLog('lifx', `Triggered Opponent score breathe on "${this.config.selector}".`);
+      this.addLog(
+        'lifx',
+        `Triggered Opponent score DIM PULSE on "${this.config.selector}" (${oppName}: ${oppPrimary} ↔ ${oppSecondary}).`,
+      );
       return;
     }
 
