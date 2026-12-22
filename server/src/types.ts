@@ -32,6 +32,7 @@ export interface GameSummary {
   home: GameCompetitor;
   away: GameCompetitor;
   venue?: string;
+  broadcasts?: string[];
 }
 
 export interface LifxLight {
