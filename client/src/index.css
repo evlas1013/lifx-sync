@@ -400,10 +400,39 @@ select {
 .games-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-height: 430px;
+  gap: 14px;
+  max-height: 460px;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.games-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.games-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 2px 2px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.games-section-header.today {
+  color: var(--accent-2);
+  border-bottom-color: color-mix(in srgb, var(--accent-2) 38%, transparent);
+}
+
+.games-section-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 
 .game-row {
