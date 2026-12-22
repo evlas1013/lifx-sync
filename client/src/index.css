@@ -283,11 +283,11 @@ select {
 }
 
 .bulb-orb.effect-pulse {
-  animation: lifx-pulse 0.55s ease-in-out infinite;
+  animation: lifx-breathe 1.0s ease-in-out infinite;
 }
 
 .bulb-orb.effect-breathe {
-  animation: lifx-breathe 1.5s ease-in-out infinite;
+  animation: lifx-breathe 1.4s ease-in-out infinite;
 }
 
 .bulb-orb.effect-opponent {

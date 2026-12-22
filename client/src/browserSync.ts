@@ -765,111 +765,152 @@ class BrowserSyncEngine {
     );
   }
 
+  private async runSplitEffect(
+    effect: 'pulse' | 'breathe',
+    team: TeamInfo,
+    period: number,
+    cycles: number,
+    primaryBrightness?: number,
+    secondaryBrightness?: number,
+  ): Promise<void> {
+    const primaryColor = primaryBrightness
+      ? `${team.primaryColor} brightness:${primaryBrightness.toFixed(2)}`
+      : team.primaryColor;
+    const secondaryColor = secondaryBrightness
+      ? `${team.secondaryColor} brightness:${secondaryBrightness.toFixed(2)}`
+      : team.secondaryColor;
+
+    // When using 75/25 split, invert each bulb's pulse target so BOTH primary
+    // and secondary bulbs visibly react in an alternating stadium-style pattern.
+    if (this.config.baseColorMode === 'split') {
+      const lights = await this.lifxRequest<LifxLightRaw[]>(
+        `/lights/${encodeURIComponent(this.config.selector)}`,
+      );
+      if (lights.length > 0) {
+        const sorted = [...lights].sort((a, b) => a.label.localeCompare(b.label));
+        const secondaryCount =
+          sorted.length >= 2 ? Math.max(1, Math.round(sorted.length * 0.25)) : 0;
+        const primaryCount = sorted.length - secondaryCount;
+
+        await Promise.all(
+          sorted.map((light, idx) => {
+            const isPrimaryBulb = idx < primaryCount;
+            const payload = {
+              color: isPrimaryBulb ? secondaryColor : primaryColor,
+              from_color: isPrimaryBulb ? primaryColor : secondaryColor,
+              period,
+              cycles,
+              persist: false,
+              power_on: true,
+              ...(effect === 'breathe' ? { peak: 0.5 } : {}),
+            };
+            return this.lifxRequest(`/lights/id:${light.id}/effects/${effect}`, {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+          }),
+        );
+        return;
+      }
+    }
+
+    const sel = encodeURIComponent(this.config.selector);
+    await this.lifxRequest(`/lights/${sel}/effects/${effect}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        color: secondaryColor,
+        from_color: primaryColor,
+        period,
+        cycles,
+        persist: false,
+        power_on: true,
+        ...(effect === 'breathe' ? { peak: 0.5 } : {}),
+      }),
+    });
+  }
+
   async triggerCelebration(kind: ScoreKind, teamOverride?: TeamInfo): Promise<void> {
     const team = teamOverride ?? this.getActiveTeam();
     const primary = team?.primaryColor ?? '#E31837';
     const secondary = team?.secondaryColor ?? '#FFB81C';
     const teamName = team?.shortDisplayName ?? 'Team';
-    const sel = encodeURIComponent(this.config.selector);
+    const activeTeam: TeamInfo = team ?? {
+      abbreviation: 'NFL',
+      displayName: teamName,
+      shortDisplayName: teamName,
+      name: teamName,
+      location: '',
+      primaryColor: primary,
+      secondaryColor: secondary,
+    };
 
     if (kind === 'touchdown') {
-      this.setPreviewEffect('pulse', `${teamName} Touchdown!`, 6500, secondary, primary);
+      this.setPreviewEffect('breathe', `${teamName} Touchdown!`, 6000, secondary, primary);
       if (!this.hasToken()) {
-        this.addLog('lifx', `[Preview] Touchdown PULSE on "${this.config.selector}" (${secondary} ↔ ${primary}).`);
+        this.addLog('lifx', `[Preview] Touchdown FADE on "${this.config.selector}" (${secondary} ↔ ${primary}, 6 cycles).`);
         return;
       }
-      await this.lifxRequest(`/lights/${sel}/effects/pulse`, {
-        method: 'POST',
-        body: JSON.stringify({
-          color: secondary,
-          from_color: primary,
-          period: 0.6,
-          cycles: 10,
-          persist: false,
-          power_on: true,
-        }),
-      });
-      this.addLog('lifx', `Triggered Touchdown PULSE on "${this.config.selector}".`);
+      await this.runSplitEffect('breathe', activeTeam, 1.0, 6);
+      this.addLog('lifx', `Triggered Touchdown FADE on "${this.config.selector}".`);
       return;
     }
 
     if (kind === 'field_goal') {
-      this.setPreviewEffect('breathe', `${teamName} Field Goal!`, 6000, secondary, primary);
+      this.setPreviewEffect('breathe', `${teamName} Field Goal!`, 7200, secondary, primary);
       if (!this.hasToken()) {
-        this.addLog('lifx', `[Preview] Field Goal BREATHE on "${this.config.selector}" (${secondary}).`);
+        this.addLog('lifx', `[Preview] Field Goal FADE on "${this.config.selector}" (${secondary} ↔ ${primary}, 4 cycles).`);
         return;
       }
-      await this.lifxRequest(`/lights/${sel}/effects/breathe`, {
-        method: 'POST',
-        body: JSON.stringify({
-          color: secondary,
-          from_color: primary,
-          period: 1.5,
-          cycles: 4,
-          persist: false,
-          power_on: true,
-        }),
-      });
-      this.addLog('lifx', `Triggered Field Goal BREATHE on "${this.config.selector}".`);
+      await this.runSplitEffect('breathe', activeTeam, 1.8, 4);
+      this.addLog('lifx', `Triggered Field Goal FADE on "${this.config.selector}".`);
       return;
     }
 
     if (kind === 'opponent_score') {
       const opponent = teamOverride ?? this.getOpponentTeam();
-      const oppPrimary = opponent?.primaryColor ?? '#334155';
-      const oppSecondary = opponent?.secondaryColor ?? '#0F172A';
-      const oppName = opponent?.shortDisplayName ?? 'Opponent';
+      const oppTeam: TeamInfo = opponent ?? {
+        abbreviation: 'OPP',
+        displayName: 'Opponent',
+        shortDisplayName: 'Opponent',
+        name: 'Opponent',
+        location: '',
+        primaryColor: '#334155',
+        secondaryColor: '#0F172A',
+      };
+      const oppPrimary = oppTeam.primaryColor;
+      const oppSecondary = oppTeam.secondaryColor;
+      const oppName = oppTeam.shortDisplayName;
       const dimBrightness = Math.max(0.15, Math.min(0.4, this.config.brightness * 0.45));
 
       this.setPreviewEffect(
         'opponent',
         `${oppName} Score!`,
-        4800,
+        5400,
         oppPrimary,
         oppSecondary,
       );
       if (!this.hasToken()) {
         this.addLog(
           'lifx',
-          `[Preview] Opponent score DIM PULSE on "${this.config.selector}" (${oppName}: ${oppPrimary} ↔ ${oppSecondary} at ${Math.round(dimBrightness * 100)}%).`,
+          `[Preview] Opponent score DIM FADE on "${this.config.selector}" (${oppName}: ${oppPrimary} ↔ ${oppSecondary} at ${Math.round(dimBrightness * 100)}%).`,
         );
         return;
       }
-      await this.lifxRequest(`/lights/${sel}/effects/pulse`, {
-        method: 'POST',
-        body: JSON.stringify({
-          color: `${oppPrimary} brightness:${dimBrightness.toFixed(2)}`,
-          from_color: `${oppSecondary} brightness:0.12`,
-          period: 1.2,
-          cycles: 4,
-          persist: false,
-          power_on: true,
-        }),
-      });
+      await this.runSplitEffect('breathe', oppTeam, 1.8, 3, dimBrightness, 0.12);
       this.addLog(
         'lifx',
-        `Triggered Opponent score DIM PULSE on "${this.config.selector}" (${oppName}: ${oppPrimary} ↔ ${oppSecondary}).`,
+        `Triggered Opponent score DIM FADE on "${this.config.selector}" (${oppName}: ${oppPrimary} ↔ ${oppSecondary}).`,
       );
       return;
     }
 
-    this.setPreviewEffect('pulse', `${teamName} Score!`, 3200, secondary, primary);
+    this.setPreviewEffect('breathe', `${teamName} Score!`, 3300, secondary, primary);
     if (!this.hasToken()) {
-      this.addLog('lifx', `[Preview] Score PULSE on "${this.config.selector}".`);
+      this.addLog('lifx', `[Preview] Score FADE on "${this.config.selector}" (3 cycles).`);
       return;
     }
-    await this.lifxRequest(`/lights/${sel}/effects/pulse`, {
-      method: 'POST',
-      body: JSON.stringify({
-        color: secondary,
-        from_color: primary,
-        period: 0.75,
-        cycles: 4,
-        persist: false,
-        power_on: true,
-      }),
-    });
-    this.addLog('lifx', `Triggered Score PULSE on "${this.config.selector}".`);
+    await this.runSplitEffect('breathe', activeTeam, 1.1, 3);
+    this.addLog('lifx', `Triggered Score FADE on "${this.config.selector}".`);
   }
 
   async stopEffects(): Promise<void> {
