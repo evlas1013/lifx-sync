@@ -31,6 +31,52 @@ function formatTime(iso: string): string {
   });
 }
 
+function getLocalDayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function groupGames(games: GameSummary[]): {
+  today: GameSummary[];
+  future: GameSummary[];
+  past: GameSummary[];
+} {
+  const todayKey = getLocalDayKey(new Date());
+  const today: GameSummary[] = [];
+  const future: GameSummary[] = [];
+  const past: GameSummary[] = [];
+
+  for (const game of games) {
+    const gameDate = new Date(game.date);
+    const gameKey = Number.isNaN(gameDate.getTime())
+      ? ''
+      : getLocalDayKey(gameDate);
+
+    if (gameKey === todayKey || game.state === 'in') {
+      today.push(game);
+    } else if (gameKey > todayKey || game.state === 'pre') {
+      future.push(game);
+    } else {
+      past.push(game);
+    }
+  }
+
+  const todayOrder: Record<GameSummary['state'], number> = {
+    in: 0,
+    pre: 1,
+    post: 2,
+  };
+  today.sort((a, b) => {
+    const diff = todayOrder[a.state] - todayOrder[b.state];
+    return diff !== 0 ? diff : a.date.localeCompare(b.date);
+  });
+  future.sort((a, b) => a.date.localeCompare(b.date));
+  past.sort((a, b) => b.date.localeCompare(a.date));
+
+  return { today, future, past };
+}
+
 export default function App() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [games, setGames] = useState<GameSummary[]>([]);
@@ -441,70 +487,94 @@ export default function App() {
               </div>
             ) : (
               <div className="games-list">
-                {games.map((game) => {
-                  const selected = config?.selectedGameId === game.id;
-                  const followHome =
-                    selected &&
-                    config?.followTeamAbbr === game.home.team.abbreviation;
-                  const followAway =
-                    selected &&
-                    config?.followTeamAbbr === game.away.team.abbreviation;
+                {(() => {
+                  const grouped = groupGames(games);
+                  const sections: Array<{
+                    key: string;
+                    title: string;
+                    items: GameSummary[];
+                  }> = [
+                    { key: 'today', title: "Today's Games", items: grouped.today },
+                    { key: 'future', title: 'Future Games', items: grouped.future },
+                    { key: 'past', title: 'Past Games', items: grouped.past },
+                  ].filter((section) => section.items.length > 0);
 
-                  return (
-                    <div
-                      key={game.id}
-                      className={`game-row ${selected ? 'selected' : ''}`}
-                      onClick={() => handleSelectGame(game)}
-                    >
-                      <div className="game-meta">
-                        <span>{game.venue ?? game.shortName}</span>
-                        <span className={`badge-state ${game.state}`}>
-                          {game.state === 'in' ? 'LIVE · ' : ''}
-                          {game.statusShortDetail}
+                  return sections.map((section) => (
+                    <div key={section.key} className="games-section">
+                      <div className={`games-section-header ${section.key}`}>
+                        <span>{section.title}</span>
+                        <span className="games-section-count">
+                          {section.items.length}
                         </span>
                       </div>
 
-                      {[game.away, game.home].map((side) => {
-                        const isFollowed =
-                          side.homeAway === 'home' ? followHome : followAway;
+                      {section.items.map((game) => {
+                        const selected = config?.selectedGameId === game.id;
+                        const followHome =
+                          selected &&
+                          config?.followTeamAbbr === game.home.team.abbreviation;
+                        const followAway =
+                          selected &&
+                          config?.followTeamAbbr === game.away.team.abbreviation;
+
                         return (
-                          <div key={side.team.abbreviation} className="team-line">
-                            {side.team.logo ? (
-                              <img
-                                src={side.team.logo}
-                                alt={side.team.abbreviation}
-                                className="team-logo"
-                              />
-                            ) : (
-                              <span
-                                className="team-color-dot"
-                                style={{ background: side.team.primaryColor }}
-                              />
-                            )}
-                            <span className="team-name">
-                              {side.team.displayName}
-                            </span>
-                            <button
-                              className={`follow-chip ${
-                                isFollowed ? 'active' : ''
-                              }`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleSelectGame(
-                                  game,
-                                  side.team.abbreviation,
-                                );
-                              }}
-                            >
-                              {isFollowed ? 'Following' : 'Follow'}
-                            </button>
-                            <span className="team-score">{side.score}</span>
+                          <div
+                            key={game.id}
+                            className={`game-row ${selected ? 'selected' : ''}`}
+                            onClick={() => handleSelectGame(game)}
+                          >
+                            <div className="game-meta">
+                              <span>{game.venue ?? game.shortName}</span>
+                              <span className={`badge-state ${game.state}`}>
+                                {game.state === 'in' ? 'LIVE · ' : ''}
+                                {game.statusShortDetail}
+                              </span>
+                            </div>
+
+                            {[game.away, game.home].map((side) => {
+                              const isFollowed =
+                                side.homeAway === 'home' ? followHome : followAway;
+                              return (
+                                <div key={side.team.abbreviation} className="team-line">
+                                  {side.team.logo ? (
+                                    <img
+                                      src={side.team.logo}
+                                      alt={side.team.abbreviation}
+                                      className="team-logo"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="team-color-dot"
+                                      style={{ background: side.team.primaryColor }}
+                                    />
+                                  )}
+                                  <span className="team-name">
+                                    {side.team.displayName}
+                                  </span>
+                                  <button
+                                    className={`follow-chip ${
+                                      isFollowed ? 'active' : ''
+                                    }`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleSelectGame(
+                                        game,
+                                        side.team.abbreviation,
+                                      );
+                                    }}
+                                  >
+                                    {isFollowed ? 'Following' : 'Follow'}
+                                  </button>
+                                  <span className="team-score">{side.score}</span>
+                                </div>
+                              );
+                            })}
                           </div>
                         );
                       })}
                     </div>
-                  );
-                })}
+                  ));
+                })()}
               </div>
             )}
           </div>
