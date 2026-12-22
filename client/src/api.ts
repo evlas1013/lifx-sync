@@ -71,6 +71,16 @@ const serverApi = {
       method: 'POST',
       body: JSON.stringify({ kind }),
     }),
+  autoSyncLag: (detectedAt?: number, label?: string) =>
+    jsonRequest<{
+      ok: boolean;
+      offsetSec: number;
+      config: PublicSyncConfig;
+      status: SyncStatus;
+    }>('/api/sync/auto-lag', {
+      method: 'POST',
+      body: JSON.stringify({ detectedAt, label }),
+    }),
 };
 
 export const api = IS_STATIC_MODE ? browserApi : serverApi;

@@ -169,6 +169,26 @@ app.post('/api/simulate-score', (req, res) => {
   res.json({ ok: true, status: engine.getStatus() });
 });
 
+app.post('/api/sync/auto-lag', async (req, res) => {
+  try {
+    const detectedAt =
+      typeof req.body?.detectedAt === 'number' ? req.body.detectedAt : undefined;
+    const label =
+      typeof req.body?.label === 'string' ? req.body.label : undefined;
+    const offsetSec = await engine.syncLagFromTimestamp(detectedAt, label);
+    res.json({
+      ok: true,
+      offsetSec,
+      config: engine.getPublicConfig(),
+      status: engine.getStatus(),
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to auto-sync lag',
+    });
+  }
+});
+
 // Serve built Vite client in production
 const clientDist = path.resolve(__dirname, '../../client/dist');
 if (fs.existsSync(clientDist)) {

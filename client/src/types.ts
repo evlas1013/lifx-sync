@@ -42,7 +42,7 @@ export interface LifxSelectorOption {
   connected?: boolean;
 }
 
-export type BaseColorMode = 'primary' | 'secondary' | 'keep';
+export type BaseColorMode = 'split' | 'primary' | 'secondary' | 'keep';
 
 export type ScoreKind =
   | 'touchdown'
@@ -85,6 +85,7 @@ export interface SyncLogEntry {
   level: 'info' | 'score' | 'lifx' | 'warn' | 'error';
   message: string;
   meta?: Record<string, unknown>;
+  detectedAt?: number;
 }
 
 export interface PendingCelebration {
@@ -98,6 +99,13 @@ export interface PendingCelebration {
   description: string;
 }
 
+export interface LastScoreEvent {
+  detectedAt: number;
+  label: string;
+  scoreKind: ScoreKind;
+  teamAbbr: string;
+}
+
 export interface SyncStatus {
   running: boolean;
   lastPollAt: string | null;
@@ -105,6 +113,7 @@ export interface SyncStatus {
   activeGame: GameSummary | null;
   activeTeam: TeamInfo | null;
   isDryRun: boolean;
+  lastScoreEvent: LastScoreEvent | null;
   pendingCelebrations: PendingCelebration[];
   preview: BulbPreviewState;
   logs: SyncLogEntry[];

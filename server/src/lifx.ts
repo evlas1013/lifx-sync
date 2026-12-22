@@ -125,6 +125,21 @@ export class LifxClient {
     });
   }
 
+  async setStates(
+    states: Array<{
+      selector: string;
+      power?: 'on' | 'off';
+      color?: string;
+      brightness?: number;
+      duration?: number;
+    }>,
+  ): Promise<unknown> {
+    return this.request('/lights/states', {
+      method: 'PUT',
+      body: JSON.stringify({ states }),
+    });
+  }
+
   async pulse(
     selector: string,
     payload: {

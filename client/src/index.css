@@ -609,14 +609,35 @@ select {
 
 .log-item {
   display: grid;
-  grid-template-columns: 64px 1fr;
+  grid-template-columns: 64px 1fr auto;
   gap: 10px;
+  align-items: center;
   padding: 8px 10px;
   border-radius: 9px;
   background: rgba(0, 0, 0, 0.24);
   border-left: 3px solid var(--muted);
   font-size: 0.81rem;
   line-height: 1.35;
+}
+
+.auto-lag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.auto-lag-btn {
+  background: rgba(255, 184, 28, 0.14);
+  border-color: rgba(255, 184, 28, 0.42);
+  color: #fde68a;
+}
+
+.auto-lag-btn:hover:not(:disabled) {
+  background: rgba(255, 184, 28, 0.24);
+  border-color: rgba(255, 184, 28, 0.65);
 }
 
 .log-item.score {
