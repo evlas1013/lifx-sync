@@ -130,12 +130,12 @@ export async function fetchNflScoreboard(date?: string): Promise<GameSummary[]> 
     });
   }
 
-  // Sort live games first, then upcoming, then final
+  // Sort live games first, then most recent games at the top
   const order: Record<GameState, number> = { in: 0, pre: 1, post: 2 };
   games.sort((a, b) => {
     const diff = order[a.state] - order[b.state];
     if (diff !== 0) return diff;
-    return a.date.localeCompare(b.date);
+    return b.date.localeCompare(a.date);
   });
 
   return games;
