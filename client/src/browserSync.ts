@@ -496,6 +496,8 @@ class BrowserSyncEngine {
     const prevGameId = this.config.selectedGameId;
     const prevInterval = this.config.pollIntervalSec;
     const prevTeam = this.config.selectedTeamAbbr;
+    const prevFollowTeam = this.config.followTeamAbbr;
+    const prevColorMode = this.config.baseColorMode;
 
     this.config = {
       ...this.config,
@@ -514,8 +516,23 @@ class BrowserSyncEngine {
 
     saveConfig(this.config);
 
+    const teamChanged =
+      this.config.followTeamAbbr !== prevFollowTeam ||
+      this.config.selectedTeamAbbr !== prevTeam ||
+      this.config.selectedGameId !== prevGameId;
+    const colorModeChanged = this.config.baseColorMode !== prevColorMode;
+
     if (this.preview.effect === 'solid') {
       this.setPreviewSolid();
+    }
+
+    if ((teamChanged || colorModeChanged) && this.config.baseColorMode !== 'keep') {
+      void this.applyTeamColor().catch((err) => {
+        this.addLog(
+          'warn',
+          `Could not auto-apply team colors: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
     }
 
     if (this.pollTimer !== null && this.config.pollIntervalSec !== prevInterval) {
