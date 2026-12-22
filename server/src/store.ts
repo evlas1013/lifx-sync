@@ -11,7 +11,7 @@ export const DEFAULT_CONFIG: SyncConfig = {
   selectedTeamAbbr: 'KC',
   selectedGameId: null,
   followTeamAbbr: 'KC',
-  baseColorMode: 'primary',
+  baseColorMode: 'split',
   brightness: 0.75,
   broadcastDelaySec: 0,
   pollIntervalSec: 15,

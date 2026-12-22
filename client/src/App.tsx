@@ -216,6 +216,20 @@ export default function App() {
     }
   }
 
+  async function handleAutoSyncLag(detectedAt?: number, label?: string) {
+    setError(null);
+    setBusy('lag');
+    try {
+      const res = await api.autoSyncLag(detectedAt, label);
+      setConfig(res.config);
+      setStatus(res.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to auto-sync TV lag');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleSelectGame(game: GameSummary, followAbbr?: string) {
     const abbr =
       followAbbr ??
@@ -606,15 +620,16 @@ export default function App() {
                 <label>Base Light Color</label>
                 <select
                   className="select"
-                  value={config?.baseColorMode ?? 'primary'}
+                  value={config?.baseColorMode ?? 'split'}
                   onChange={(e) =>
                     updateConfig({
                       baseColorMode: e.target.value as BaseColorMode,
                     })
                   }
                 >
-                  <option value="primary">Team Primary</option>
-                  <option value="secondary">Team Secondary</option>
+                  <option value="split">75% Primary / 25% Secondary</option>
+                  <option value="primary">100% Team Primary</option>
+                  <option value="secondary">100% Team Secondary</option>
                   <option value="keep">Keep Current Color</option>
                 </select>
               </div>
@@ -663,17 +678,42 @@ export default function App() {
                 className="range"
                 type="range"
                 min={0}
-                max={60}
+                max={120}
                 step={1}
                 value={config?.broadcastDelaySec ?? 0}
                 onChange={(e) =>
                   updateConfig({ broadcastDelaySec: Number(e.target.value) })
                 }
               />
-              <small>
-                Delays score animations so lights don&apos;t spoil plays ahead
-                of your TV or stream.
-              </small>
+              <div className="auto-lag-row">
+                <small>
+                  Delays animations so lights don&apos;t spoil plays ahead of
+                  your TV.
+                </small>
+                <button
+                  className="btn btn-sm auto-lag-btn"
+                  onClick={() => handleAutoSyncLag()}
+                  disabled={!status?.lastScoreEvent || busy === 'lag'}
+                  title={
+                    status?.lastScoreEvent
+                      ? `Measure time since: ${status.lastScoreEvent.label}`
+                      : 'Wait for a scoring play (or click Simulate TD) to auto-sync lag'
+                  }
+                >
+                  <Clock size={13} />
+                  {status?.lastScoreEvent
+                    ? `I Just Saw It on TV (${Math.min(
+                        120,
+                        Math.max(
+                          0,
+                          Math.round(
+                            (now - status.lastScoreEvent.detectedAt) / 1000,
+                          ),
+                        ),
+                      )}s ago)`
+                    : 'Auto-Sync TV Lag'}
+                </button>
+              </div>
             </div>
 
             <div className="field">
@@ -733,6 +773,18 @@ export default function App() {
                 <div key={entry.id} className={`log-item ${entry.level}`}>
                   <span className="log-time">{formatTime(entry.timestamp)}</span>
                   <span>{entry.message}</span>
+                  {entry.level === 'score' && entry.detectedAt && (
+                    <button
+                      className="btn btn-sm auto-lag-btn"
+                      onClick={() =>
+                        handleAutoSyncLag(entry.detectedAt, entry.message)
+                      }
+                      disabled={busy === 'lag'}
+                      title="Set Broadcast Delay Offset to the time elapsed since this play appeared"
+                    >
+                      Sync Lag
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

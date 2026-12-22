@@ -5,6 +5,7 @@ import type {
   GameCompetitor,
   GameState,
   GameSummary,
+  LastScoreEvent,
   LifxSelectorOption,
   PendingCelebration,
   PublicSyncConfig,
@@ -41,7 +42,7 @@ const DEFAULT_CONFIG: StoredConfig = {
   selectedTeamAbbr: 'KC',
   selectedGameId: null,
   followTeamAbbr: 'KC',
-  baseColorMode: 'primary',
+  baseColorMode: 'split',
   brightness: 0.75,
   broadcastDelaySec: 0,
   pollIntervalSec: 15,
@@ -201,6 +202,7 @@ class BrowserSyncEngine {
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
   private lastError: string | null = null;
+  private lastScoreEvent: LastScoreEvent | null = null;
   private pendingCelebrations: PendingCelebration[] = [];
   private logs: SyncLogEntry[] = [];
   private preview: BulbPreviewState;
@@ -233,12 +235,17 @@ class BrowserSyncEngine {
     return this.config.lifxToken.trim().length > 0;
   }
 
-  private addLog(level: SyncLogEntry['level'], message: string): void {
+  private addLog(
+    level: SyncLogEntry['level'],
+    message: string,
+    detectedAt?: number,
+  ): void {
     this.logs.unshift({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       timestamp: new Date().toISOString(),
       level,
       message,
+      detectedAt,
     });
     if (this.logs.length > MAX_LOGS) {
       this.logs.length = MAX_LOGS;
@@ -308,7 +315,9 @@ class BrowserSyncEngine {
       effectLabel:
         this.config.baseColorMode === 'keep'
           ? 'Keeping Bulb Color'
-          : `${team?.shortDisplayName ?? 'Team'} ${this.config.baseColorMode === 'secondary' ? 'Secondary' : 'Primary'}`,
+          : this.config.baseColorMode === 'split'
+            ? `${team?.shortDisplayName ?? 'Team'} 75/25 Split`
+            : `${team?.shortDisplayName ?? 'Team'} ${this.config.baseColorMode === 'secondary' ? 'Secondary' : 'Primary'}`,
       effectUntil: null,
     };
   }
@@ -344,6 +353,7 @@ class BrowserSyncEngine {
       activeGame: this.activeGame,
       activeTeam: this.getActiveTeam(),
       isDryRun: !this.hasToken(),
+      lastScoreEvent: this.lastScoreEvent,
       pendingCelebrations: this.pendingCelebrations,
       preview: this.preview,
       logs: this.logs,
@@ -606,12 +616,20 @@ class BrowserSyncEngine {
     kind: ScoreKind,
     pointsDelta: number,
   ): void {
+    const detectedAt = Date.now();
     const delayMs = this.config.broadcastDelaySec * 1000;
     const description = describeScore(kind, team.shortDisplayName, pointsDelta);
     const newScore = `${game.away.team.abbreviation} ${game.away.score} - ${game.home.score} ${game.home.team.abbreviation}`;
 
+    this.lastScoreEvent = {
+      detectedAt,
+      label: description,
+      scoreKind: kind,
+      teamAbbr: team.abbreviation,
+    };
+
     if (delayMs === 0) {
-      this.addLog('score', `${description} (${newScore})`);
+      this.addLog('score', `${description} (${newScore})`, detectedAt);
       void this.triggerCelebration(kind, team);
       return;
     }
@@ -624,12 +642,13 @@ class BrowserSyncEngine {
       scoreKind: kind,
       pointsDelta,
       newScore,
-      triggerAt: Date.now() + delayMs,
+      triggerAt: detectedAt + delayMs,
       description,
     });
     this.addLog(
       'score',
       `${description} — queued for ${this.config.broadcastDelaySec}s broadcast delay.`,
+      detectedAt,
     );
 
     const timer = window.setTimeout(() => {
@@ -641,15 +660,72 @@ class BrowserSyncEngine {
     this.delayTimers.set(id, timer);
   }
 
+  autoSyncLag(detectedAt?: number, label?: string): number {
+    const targetTime = detectedAt ?? this.lastScoreEvent?.detectedAt;
+    if (!targetTime) {
+      throw new Error('No recent scoring play detected yet.');
+    }
+    const targetLabel = label ?? this.lastScoreEvent?.label ?? 'recent score';
+    const offsetSec = Math.min(120, Math.max(0, Math.round((Date.now() - targetTime) / 1000)));
+    this.updateConfig({ broadcastDelaySec: offsetSec });
+    this.addLog(
+      'info',
+      `Auto-synced TV lag to ${offsetSec}s (measured from "${targetLabel}").`,
+    );
+    return offsetSec;
+  }
+
   async applyTeamColor(): Promise<void> {
     const team = this.getActiveTeam();
     if (!team) return;
+
+    this.setPreviewSolid();
+
+    if (this.config.baseColorMode === 'split') {
+      if (!this.hasToken()) {
+        this.addLog(
+          'lifx',
+          `[Preview] Applied ${team.shortDisplayName} 75/25 split on "${this.config.selector}" (75% ${team.primaryColor}, 25% ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
+        );
+        return;
+      }
+
+      const lights = await this.lifxRequest<LifxLightRaw[]>(
+        `/lights/${encodeURIComponent(this.config.selector)}`,
+      );
+      if (lights.length === 0) {
+        this.addLog('warn', `No LIFX bulbs matched "${this.config.selector}".`);
+        return;
+      }
+
+      const sorted = [...lights].sort((a, b) => a.label.localeCompare(b.label));
+      const secondaryCount =
+        sorted.length >= 2 ? Math.max(1, Math.round(sorted.length * 0.25)) : 0;
+      const primaryCount = sorted.length - secondaryCount;
+
+      const states = sorted.map((light, idx) => ({
+        selector: `id:${light.id}`,
+        power: 'on' as const,
+        color: idx < primaryCount ? team.primaryColor : team.secondaryColor,
+        brightness: this.config.brightness,
+        duration: 0.75,
+      }));
+
+      await this.lifxRequest('/lights/states', {
+        method: 'PUT',
+        body: JSON.stringify({ states }),
+      });
+      this.addLog(
+        'lifx',
+        `Applied ${team.shortDisplayName} 75/25 split on "${this.config.selector}" (${primaryCount} primary ${team.primaryColor}, ${secondaryCount} secondary ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
+      );
+      return;
+    }
+
     const colorHex =
       this.config.baseColorMode === 'secondary'
         ? team.secondaryColor
         : team.primaryColor;
-
-    this.setPreviewSolid();
 
     if (!this.hasToken()) {
       this.addLog(
@@ -851,5 +927,14 @@ export const browserApi = {
   simulateScore: async (kind: ScoreKind) => {
     getEngine().simulateScore(kind);
     return { ok: true, status: getEngine().getStatus() };
+  },
+  autoSyncLag: async (detectedAt?: number, label?: string) => {
+    const offsetSec = getEngine().autoSyncLag(detectedAt, label);
+    return {
+      ok: true,
+      offsetSec,
+      config: getEngine().getPublicConfig(),
+      status: getEngine().getStatus(),
+    };
   },
 };

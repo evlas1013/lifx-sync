@@ -6,6 +6,7 @@ import { findTeamByAbbr, normalizeTeamAbbr } from './teams.js';
 import type {
   BulbPreviewState,
   GameSummary,
+  LastScoreEvent,
   PendingCelebration,
   PublicSyncConfig,
   ScoreKind,
@@ -55,6 +56,7 @@ export class SyncEngine {
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
   private lastError: string | null = null;
+  private lastScoreEvent: LastScoreEvent | null = null;
   private pendingCelebrations: PendingCelebration[] = [];
   private logs: SyncLogEntry[] = [];
   private preview: BulbPreviewState;
@@ -89,6 +91,7 @@ export class SyncEngine {
     level: SyncLogEntry['level'],
     message: string,
     meta?: Record<string, unknown>,
+    detectedAt?: number,
   ): void {
     const entry: SyncLogEntry = {
       id: crypto.randomUUID(),
@@ -96,6 +99,7 @@ export class SyncEngine {
       level,
       message,
       meta,
+      detectedAt,
     };
     this.logs.unshift(entry);
     if (this.logs.length > MAX_LOGS) {
@@ -150,7 +154,9 @@ export class SyncEngine {
       effectLabel:
         this.config.baseColorMode === 'keep'
           ? 'Keeping Bulb Color'
-          : `${team?.shortDisplayName ?? 'Team'} ${this.config.baseColorMode === 'secondary' ? 'Secondary' : 'Primary'}`,
+          : this.config.baseColorMode === 'split'
+            ? `${team?.shortDisplayName ?? 'Team'} 75/25 Split`
+            : `${team?.shortDisplayName ?? 'Team'} ${this.config.baseColorMode === 'secondary' ? 'Secondary' : 'Primary'}`,
       effectUntil: null,
     };
   }
@@ -214,7 +220,7 @@ export class SyncEngine {
       ...patch,
       brightness: Math.min(1, Math.max(0.1, patch.brightness ?? this.config.brightness)),
       broadcastDelaySec: Math.min(
-        60,
+        120,
         Math.max(0, Math.round(patch.broadcastDelaySec ?? this.config.broadcastDelaySec)),
       ),
       pollIntervalSec: Math.min(
@@ -369,12 +375,20 @@ export class SyncEngine {
     kind: ScoreKind,
     pointsDelta: number,
   ): void {
+    const detectedAt = Date.now();
     const delayMs = this.config.broadcastDelaySec * 1000;
     const description = describeScore(kind, team.shortDisplayName, pointsDelta);
     const newScore = `${game.away.team.abbreviation} ${game.away.score} - ${game.home.score} ${game.home.team.abbreviation}`;
 
+    this.lastScoreEvent = {
+      detectedAt,
+      label: description,
+      scoreKind: kind,
+      teamAbbr: team.abbreviation,
+    };
+
     if (delayMs === 0) {
-      this.addLog('score', `${description} (${newScore})`);
+      this.addLog('score', `${description} (${newScore})`, undefined, detectedAt);
       void this.triggerCelebration(kind, team);
       return;
     }
@@ -387,13 +401,15 @@ export class SyncEngine {
       scoreKind: kind,
       pointsDelta,
       newScore,
-      triggerAt: Date.now() + delayMs,
+      triggerAt: detectedAt + delayMs,
       description,
     };
     this.pendingCelebrations.push(pending);
     this.addLog(
       'score',
       `${description} — queued for ${this.config.broadcastDelaySec}s broadcast delay.`,
+      undefined,
+      detectedAt,
     );
 
     const timer = setTimeout(() => {
@@ -407,16 +423,67 @@ export class SyncEngine {
     this.delayTimers.set(id, timer);
   }
 
+  async syncLagFromTimestamp(detectedAt?: number, label?: string): Promise<number> {
+    const targetTime = detectedAt ?? this.lastScoreEvent?.detectedAt;
+    if (!targetTime) {
+      throw new Error('No recent scoring play detected yet.');
+    }
+    const targetLabel = label ?? this.lastScoreEvent?.label ?? 'recent score';
+    const offsetSec = Math.min(120, Math.max(0, Math.round((Date.now() - targetTime) / 1000)));
+    await this.updateConfig({ broadcastDelaySec: offsetSec });
+    this.addLog(
+      'info',
+      `Auto-synced TV lag to ${offsetSec}s (measured from "${targetLabel}").`,
+    );
+    return offsetSec;
+  }
+
   async applyTeamBaseColor(teamOverride?: TeamInfo): Promise<void> {
     const team = teamOverride ?? this.getActiveTeam();
     if (!team) return;
+
+    this.setPreviewSolid();
+
+    if (this.config.baseColorMode === 'split') {
+      if (!this.lifx.hasToken()) {
+        this.addLog(
+          'lifx',
+          `[Preview] Applied ${team.shortDisplayName} 75/25 split on "${this.config.selector}" (75% ${team.primaryColor}, 25% ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
+        );
+        return;
+      }
+
+      const lights = await this.lifx.listLights(this.config.selector);
+      if (lights.length === 0) {
+        this.addLog('warn', `No LIFX bulbs matched "${this.config.selector}".`);
+        return;
+      }
+
+      const sorted = [...lights].sort((a, b) => a.label.localeCompare(b.label));
+      const secondaryCount =
+        sorted.length >= 2 ? Math.max(1, Math.round(sorted.length * 0.25)) : 0;
+      const primaryCount = sorted.length - secondaryCount;
+
+      const states = sorted.map((light, idx) => ({
+        selector: `id:${light.id}`,
+        power: 'on' as const,
+        color: idx < primaryCount ? team.primaryColor : team.secondaryColor,
+        brightness: this.config.brightness,
+        duration: 0.75,
+      }));
+
+      await this.lifx.setStates(states);
+      this.addLog(
+        'lifx',
+        `Applied ${team.shortDisplayName} 75/25 split on "${this.config.selector}" (${primaryCount} primary ${team.primaryColor}, ${secondaryCount} secondary ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
+      );
+      return;
+    }
 
     const colorHex =
       this.config.baseColorMode === 'secondary'
         ? team.secondaryColor
         : team.primaryColor;
-
-    this.setPreviewSolid();
 
     if (!this.lifx.hasToken()) {
       this.addLog(
@@ -569,6 +636,7 @@ export class SyncEngine {
       activeGame: this.activeGame,
       activeTeam: this.getActiveTeam(),
       isDryRun: !this.lifx.hasToken(),
+      lastScoreEvent: this.lastScoreEvent,
       pendingCelebrations: this.pendingCelebrations,
       preview: this.preview,
       logs: this.logs,
