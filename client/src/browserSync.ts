@@ -85,6 +85,8 @@ interface EspnEventRaw {
   competitions?: Array<{
     venue?: { fullName?: string };
     competitors?: EspnCompetitorRaw[];
+    broadcasts?: Array<{ names?: string[] }>;
+    geoBroadcasts?: Array<{ media?: { shortName?: string } }>;
   }>;
 }
 
@@ -137,6 +139,34 @@ function normalizeHex(hex: string | undefined, fallback: string): string {
   if (!hex) return fallback;
   const clean = hex.replace(/^#/, '');
   return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toUpperCase()}` : fallback;
+}
+
+function mapBroadcastName(raw: string): string | null {
+  const upper = raw.trim().toUpperCase();
+  if (!upper) return null;
+  if (upper.includes('ESPN')) return 'ESPN';
+  if (upper.includes('CBS') || upper.includes('PARAMOUNT')) return 'Paramount+';
+  if (upper === 'FOX' || upper.startsWith('FOX ')) return 'Fox Broadcast';
+  if (upper.includes('PRIME') || upper.includes('AMAZON')) return 'Amazon Prime';
+  if (upper.includes('NBC') || upper.includes('PEACOCK')) return 'Peacock';
+  return null;
+}
+
+function extractAllowedBroadcasts(
+  competition: NonNullable<EspnEventRaw['competitions']>[number] | undefined,
+): string[] {
+  const found = new Set<string>();
+  for (const b of competition?.broadcasts ?? []) {
+    for (const name of b.names ?? []) {
+      const mapped = mapBroadcastName(name);
+      if (mapped) found.add(mapped);
+    }
+  }
+  for (const gb of competition?.geoBroadcasts ?? []) {
+    const mapped = mapBroadcastName(gb.media?.shortName ?? '');
+    if (mapped) found.add(mapped);
+  }
+  return Array.from(found);
 }
 
 function mapCompetitor(raw: EspnCompetitorRaw): GameCompetitor {
@@ -409,6 +439,7 @@ class BrowserSyncEngine {
         home: mapCompetitor(homeRaw),
         away: mapCompetitor(awayRaw),
         venue: comp?.venue?.fullName,
+        broadcasts: extractAllowedBroadcasts(comp),
       });
     }
 

@@ -486,7 +486,18 @@ export default function App() {
                             onClick={() => handleSelectGame(game)}
                           >
                             <div className="game-meta">
-                              <span>{game.venue ?? game.shortName}</span>
+                              <span className="game-meta-left">
+                                <span>{game.venue ?? game.shortName}</span>
+                                {(game.broadcasts?.length ?? 0) > 0 && (
+                                  <span className="broadcast-badges">
+                                    {game.broadcasts!.map((b) => (
+                                      <span key={b} className="broadcast-chip">
+                                        {b}
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
+                              </span>
                               <span className={`badge-state ${game.state}`}>
                                 {game.state === 'in' ? 'LIVE · ' : ''}
                                 {game.statusShortDetail}
