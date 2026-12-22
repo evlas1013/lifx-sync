@@ -228,6 +228,8 @@ export class SyncEngine {
     const prevGameId = this.config.selectedGameId;
     const prevInterval = this.config.pollIntervalSec;
     const prevTeam = this.config.selectedTeamAbbr;
+    const prevFollowTeam = this.config.followTeamAbbr;
+    const prevColorMode = this.config.baseColorMode;
 
     this.config = {
       ...this.config,
@@ -243,6 +245,10 @@ export class SyncEngine {
       ),
     };
 
+    if (this.config.selectedTeamAbbr !== prevTeam && !patch.followTeamAbbr) {
+      this.config.followTeamAbbr = this.config.selectedTeamAbbr;
+    }
+
     saveConfig(this.config);
 
     if (this.config.selectedGameId !== prevGameId) {
@@ -251,12 +257,23 @@ export class SyncEngine {
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
 
-    if (this.config.selectedTeamAbbr !== prevTeam && !patch.followTeamAbbr) {
-      this.config.followTeamAbbr = this.config.selectedTeamAbbr;
-    }
+    const teamChanged =
+      this.config.followTeamAbbr !== prevFollowTeam ||
+      this.config.selectedTeamAbbr !== prevTeam ||
+      this.config.selectedGameId !== prevGameId;
+    const colorModeChanged = this.config.baseColorMode !== prevColorMode;
 
     if (this.preview.effect === 'solid') {
       this.setPreviewSolid();
+    }
+
+    if ((teamChanged || colorModeChanged) && this.config.baseColorMode !== 'keep') {
+      void this.applyTeamBaseColor().catch((err) => {
+        this.addLog(
+          'warn',
+          `Could not auto-apply team colors: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
     }
 
     if (this.pollTimer && this.config.pollIntervalSec !== prevInterval) {
