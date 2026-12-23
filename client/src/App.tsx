@@ -30,6 +30,16 @@ function formatTime(iso: string): string {
   });
 }
 
+function formatDayLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Date TBD';
+  return d.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 function getLocalDayKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
     date.getDate(),
@@ -470,86 +480,120 @@ export default function App() {
                         </span>
                       </div>
 
-                      {section.items.map((game) => {
-                        const selected = config?.selectedGameId === game.id;
-                        const followHome =
-                          selected &&
-                          config?.followTeamAbbr === game.home.team.abbreviation;
-                        const followAway =
-                          selected &&
-                          config?.followTeamAbbr === game.away.team.abbreviation;
+                      {(() => {
+                        const slotMap = new Map<string, number>();
+                        let nextSlot = 0;
 
-                        return (
-                          <div
-                            key={game.id}
-                            className={`game-row ${selected ? 'selected' : ''}`}
-                            onClick={() => handleSelectGame(game)}
-                          >
-                            <div className="game-meta">
-                              <span className="game-meta-left">
-                                <span>{game.venue ?? game.shortName}</span>
-                                {(game.broadcasts?.length ?? 0) > 0 && (
-                                  <span className="broadcast-badges">
-                                    {game.broadcasts!.map((b) => (
-                                      <span
-                                        key={b}
-                                        className={`broadcast-chip ${
-                                          b === 'NFL+' ? 'unavailable' : ''
-                                        }`}
-                                      >
-                                        {b}
-                                      </span>
-                                    ))}
-                                  </span>
-                                )}
-                              </span>
-                              <span className={`badge-state ${game.state}`}>
-                                {game.state === 'in' ? 'LIVE · ' : ''}
-                                {game.statusShortDetail}
-                              </span>
-                            </div>
+                        return section.items.map((game, idx) => {
+                          const prevGame = idx > 0 ? section.items[idx - 1] : null;
+                          const currDayKey = (() => {
+                            const d = new Date(game.date);
+                            return Number.isNaN(d.getTime()) ? '' : getLocalDayKey(d);
+                          })();
+                          const prevDayKey = prevGame
+                            ? (() => {
+                                const d = new Date(prevGame.date);
+                                return Number.isNaN(d.getTime()) ? '' : getLocalDayKey(d);
+                              })()
+                            : null;
+                          const showDayDivider =
+                            section.key !== 'today' && currDayKey !== prevDayKey;
 
-                            {[game.away, game.home].map((side) => {
-                              const isFollowed =
-                                side.homeAway === 'home' ? followHome : followAway;
-                              return (
-                                <div key={side.team.abbreviation} className="team-line">
-                                  {side.team.logo ? (
-                                    <img
-                                      src={side.team.logo}
-                                      alt={side.team.abbreviation}
-                                      className="team-logo"
-                                    />
-                                  ) : (
-                                    <span
-                                      className="team-color-dot"
-                                      style={{ background: side.team.primaryColor }}
-                                    />
-                                  )}
-                                  <span className="team-name">
-                                    {side.team.displayName}
-                                  </span>
-                                  <button
-                                    className={`follow-chip ${
-                                      isFollowed ? 'active' : ''
-                                    }`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void handleSelectGame(
-                                        game,
-                                        side.team.abbreviation,
-                                      );
-                                    }}
-                                  >
-                                    {isFollowed ? 'Following' : 'Follow'}
-                                  </button>
-                                  <span className="team-score">{side.score}</span>
+                          const slotKey = game.date || currDayKey;
+                          if (!slotMap.has(slotKey)) {
+                            slotMap.set(slotKey, nextSlot % 4);
+                            nextSlot += 1;
+                          }
+                          const slotIndex = slotMap.get(slotKey) ?? 0;
+
+                          const selected = config?.selectedGameId === game.id;
+                          const followHome =
+                            selected &&
+                            config?.followTeamAbbr === game.home.team.abbreviation;
+                          const followAway =
+                            selected &&
+                            config?.followTeamAbbr === game.away.team.abbreviation;
+
+                          return (
+                            <div key={game.id} className="game-entry">
+                              {showDayDivider && (
+                                <div className="day-divider">
+                                  <span>{formatDayLabel(game.date)}</span>
                                 </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })}
+                              )}
+                              <div
+                                className={`game-row slot-${slotIndex} ${
+                                  selected ? 'selected' : ''
+                                }`}
+                                onClick={() => handleSelectGame(game)}
+                              >
+                                <div className="game-meta">
+                                  <span className="game-meta-left">
+                                    <span>{game.venue ?? game.shortName}</span>
+                                    {(game.broadcasts?.length ?? 0) > 0 && (
+                                      <span className="broadcast-badges">
+                                        {game.broadcasts!.map((b) => (
+                                          <span
+                                            key={b}
+                                            className={`broadcast-chip ${
+                                              b === 'NFL+' ? 'unavailable' : ''
+                                            }`}
+                                          >
+                                            {b}
+                                          </span>
+                                        ))}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className={`badge-state ${game.state}`}>
+                                    {game.state === 'in' ? 'LIVE · ' : ''}
+                                    {game.statusShortDetail}
+                                  </span>
+                                </div>
+
+                                {[game.away, game.home].map((side) => {
+                                  const isFollowed =
+                                    side.homeAway === 'home' ? followHome : followAway;
+                                  return (
+                                    <div key={side.team.abbreviation} className="team-line">
+                                      {side.team.logo ? (
+                                        <img
+                                          src={side.team.logo}
+                                          alt={side.team.abbreviation}
+                                          className="team-logo"
+                                        />
+                                      ) : (
+                                        <span
+                                          className="team-color-dot"
+                                          style={{ background: side.team.primaryColor }}
+                                        />
+                                      )}
+                                      <span className="team-name">
+                                        {side.team.displayName}
+                                      </span>
+                                      <button
+                                        className={`follow-chip ${
+                                          isFollowed ? 'active' : ''
+                                        }`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void handleSelectGame(
+                                            game,
+                                            side.team.abbreviation,
+                                          );
+                                        }}
+                                      >
+                                        {isFollowed ? 'Following' : 'Follow'}
+                                      </button>
+                                      <span className="team-score">{side.score}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                   ));
                 })()}
