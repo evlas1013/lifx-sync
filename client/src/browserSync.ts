@@ -149,6 +149,8 @@ function mapBroadcastName(raw: string): string | null {
   if (upper === 'FOX' || upper.startsWith('FOX ')) return 'Fox Broadcast';
   if (upper.includes('PRIME') || upper.includes('AMAZON')) return 'Amazon Prime';
   if (upper.includes('NBC') || upper.includes('PEACOCK')) return 'Peacock';
+  if (upper.includes('NETFLIX')) return 'Netflix';
+  if (upper.includes('DISNEY')) return 'Disney+';
   return null;
 }
 
