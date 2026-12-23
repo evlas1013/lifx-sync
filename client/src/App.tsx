@@ -491,7 +491,12 @@ export default function App() {
                                 {(game.broadcasts?.length ?? 0) > 0 && (
                                   <span className="broadcast-badges">
                                     {game.broadcasts!.map((b) => (
-                                      <span key={b} className="broadcast-chip">
+                                      <span
+                                        key={b}
+                                        className={`broadcast-chip ${
+                                          b === 'NFL+' ? 'unavailable' : ''
+                                        }`}
+                                      >
                                         {b}
                                       </span>
                                     ))}

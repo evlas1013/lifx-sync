@@ -76,6 +76,7 @@ function mapBroadcastName(raw: string): string | null {
   if (upper.includes('NBC') || upper.includes('PEACOCK')) return 'Peacock';
   if (upper.includes('NETFLIX')) return 'Netflix';
   if (upper.includes('DISNEY')) return 'Disney+';
+  if (upper.includes('NFL NET') || upper.includes('NFL+')) return 'NFL+';
   return null;
 }
 
