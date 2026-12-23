@@ -471,8 +471,33 @@ select {
   opacity: 0.8;
 }
 
+.game-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.day-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  letter-spacing: 0.03em;
+}
+
+.day-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
 .game-row {
   border: 1px solid var(--border);
+  border-left-width: 3px;
   border-radius: 12px;
   padding: 12px;
   background: rgba(255, 255, 255, 0.025);
@@ -480,14 +505,35 @@ select {
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
+.game-row.slot-0 {
+  background: rgba(59, 130, 246, 0.055);
+  border-left-color: rgba(96, 165, 250, 0.5);
+}
+
+.game-row.slot-1 {
+  background: rgba(20, 184, 166, 0.055);
+  border-left-color: rgba(45, 212, 191, 0.5);
+}
+
+.game-row.slot-2 {
+  background: rgba(245, 158, 11, 0.055);
+  border-left-color: rgba(251, 191, 36, 0.5);
+}
+
+.game-row.slot-3 {
+  background: rgba(139, 92, 246, 0.06);
+  border-left-color: rgba(167, 139, 250, 0.5);
+}
+
 .game-row:hover {
   border-color: rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .game-row.selected {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.03));
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, rgba(255, 255, 255, 0.03));
 }
 
 .game-meta {
