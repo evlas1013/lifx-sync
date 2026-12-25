@@ -253,9 +253,9 @@ class BrowserSyncEngine {
   private previewTimer: number | null = null;
   private lastScores = new Map<string, { home: number; away: number }>();
   private lastGameStates = new Map<string, GameState>();
-  private lastPossession = new Map<string, string>();
   private lastPenaltyPlayIds = new Map<string, string>();
-  private lastIntermissionState = new Map<string, boolean>();
+  private appliedStateKey: string | null = null;
+  private celebrationActiveUntil = 0;
   private isPolling = false;
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
@@ -626,9 +626,8 @@ class BrowserSyncEngine {
     if (this.config.selectedGameId !== prevGameId) {
       this.lastScores.clear();
       this.lastGameStates.clear();
-      this.lastPossession.clear();
       this.lastPenaltyPlayIds.clear();
-      this.lastIntermissionState.clear();
+      this.appliedStateKey = null;
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -678,21 +677,86 @@ class BrowserSyncEngine {
     }, this.config.pollIntervalSec * 1000);
   }
 
+  private buildTeamStateKey(team: TeamInfo): string {
+    return [
+      'team',
+      this.config.selector,
+      team.abbreviation,
+      this.config.baseColorMode,
+      this.config.primarySplitPercent,
+      this.config.brightness.toFixed(2),
+    ].join(':');
+  }
+
+  private async reconcileGameState(targetGame: GameSummary): Promise<void> {
+    if (Date.now() < this.celebrationActiveUntil) {
+      return;
+    }
+
+    if (this.penaltyHoldTimer !== null) {
+      if (this.appliedStateKey !== 'penalty') {
+        await this.applyPenaltyYellow();
+      }
+      return;
+    }
+
+    const isBetweenQuarters =
+      targetGame.state === 'in' &&
+      /halftime|end of/i.test(targetGame.statusShortDetail);
+    if (isBetweenQuarters) {
+      const desiredKey = `intermission:${this.config.selector}:${this.config.brightness.toFixed(2)}`;
+      if (this.appliedStateKey !== desiredKey) {
+        this.addLog(
+          'info',
+          `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`,
+        );
+        await this.setIncandescentWhite(targetGame.statusShortDetail);
+      }
+      return;
+    }
+
+    if (this.config.baseColorMode === 'keep') {
+      return;
+    }
+
+    let desiredTeam = this.getActiveTeam();
+    if (
+      this.config.followPossession &&
+      targetGame.state === 'in' &&
+      targetGame.possessionTeamAbbr
+    ) {
+      desiredTeam =
+        targetGame.home.team.abbreviation === targetGame.possessionTeamAbbr
+          ? targetGame.home.team
+          : targetGame.away.team;
+      if (this.config.followTeamAbbr !== desiredTeam.abbreviation) {
+        this.config.followTeamAbbr = desiredTeam.abbreviation;
+        saveConfig(this.config);
+        this.addLog(
+          'info',
+          `Possession: ${desiredTeam.displayName} — switching lights to their colors.`,
+        );
+      }
+    }
+
+    if (!desiredTeam) return;
+    const desiredKey = this.buildTeamStateKey(desiredTeam);
+    if (this.appliedStateKey !== desiredKey) {
+      await this.applyTeamColor(desiredTeam);
+    }
+  }
+
   start(): void {
     this.config.enabled = true;
     saveConfig(this.config);
+    this.appliedStateKey = null;
     this.restartPollTimer();
     this.addLog(
       'info',
       `Sync started in browser (polling ESPN every ${this.config.pollIntervalSec}s, delay ${this.config.broadcastDelaySec}s).`,
     );
 
-    if (this.config.autoApplyBaseColor && this.config.baseColorMode !== 'keep') {
-      void this.applyTeamColor().catch((err) => {
-        this.addLog('warn', `Could not apply base color: ${err.message}`);
-      });
-    }
-
+    // Let pollOnce() reconcile immediately so we never overwrite Halftime/Break on startup
     void this.pollOnce();
   }
 
@@ -759,69 +823,6 @@ class BrowserSyncEngine {
         return;
       }
 
-      const isBetweenQuarters =
-        targetGame.state === 'in' &&
-        /halftime|end of/i.test(targetGame.statusShortDetail);
-      const prevIntermission = this.lastIntermissionState.get(targetGame.id);
-      this.lastIntermissionState.set(targetGame.id, isBetweenQuarters);
-
-      if (isBetweenQuarters && prevIntermission !== true) {
-        this.addLog(
-          'info',
-          `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`,
-        );
-        void this.setIncandescentWhite(targetGame.statusShortDetail).catch((err) => {
-          this.addLog(
-            'warn',
-            `Could not set incandescent white: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      } else if (
-        prevIntermission === true &&
-        !isBetweenQuarters &&
-        targetGame.state === 'in' &&
-        this.config.baseColorMode !== 'keep'
-      ) {
-        this.addLog(
-          'info',
-          `Play resumed (${targetGame.statusShortDetail}) — returning to team colors.`,
-        );
-        void this.applyTeamColor().catch((err) => {
-          this.addLog(
-            'warn',
-            `Could not restore team colors after break: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      }
-
-      const prevPoss = this.lastPossession.get(targetGame.id);
-      if (targetGame.possessionTeamAbbr) {
-        this.lastPossession.set(targetGame.id, targetGame.possessionTeamAbbr);
-        if (
-          this.config.followPossession &&
-          targetGame.possessionTeamAbbr !== prevPoss
-        ) {
-          const possTeam =
-            targetGame.home.team.abbreviation === targetGame.possessionTeamAbbr
-              ? targetGame.home.team
-              : targetGame.away.team;
-          this.config.followTeamAbbr = possTeam.abbreviation;
-          saveConfig(this.config);
-          this.addLog(
-            'info',
-            `Possession: ${possTeam.displayName} — switching lights to their colors.`,
-          );
-          if (this.config.baseColorMode !== 'keep') {
-            void this.applyTeamColor().catch((err) => {
-              this.addLog(
-                'warn',
-                `Could not switch colors on possession change: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            });
-          }
-        }
-      }
-
       if (
         this.config.flashOnPenalty &&
         targetGame.state === 'in' &&
@@ -851,6 +852,10 @@ class BrowserSyncEngine {
           }
         }
       }
+
+      // Single source-of-truth reconciliation: if the lights don't match the
+      // current game state (possession, intermission, penalty, team colors), fix it now.
+      await this.reconcileGameState(targetGame);
 
       if (!prev) {
         this.addLog(
@@ -952,16 +957,35 @@ class BrowserSyncEngine {
     return offsetSec;
   }
 
-  async applyTeamColor(): Promise<void> {
-    const team = this.getActiveTeam();
+  private async applyPenaltyYellow(): Promise<void> {
+    if (!this.hasToken()) {
+      this.appliedStateKey = 'penalty';
+      return;
+    }
+    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        power: 'on',
+        color: '#FFD600',
+        brightness: this.config.brightness,
+        duration: 0.8,
+      }),
+    });
+    this.appliedStateKey = 'penalty';
+  }
+
+  async applyTeamColor(teamOverride?: TeamInfo): Promise<void> {
+    const team = teamOverride ?? this.getActiveTeam();
     if (!team) return;
 
+    const stateKey = this.buildTeamStateKey(team);
     this.setPreviewSolid();
 
     if (this.config.baseColorMode === 'split') {
       const pct = this.config.primarySplitPercent;
       const secPct = 100 - pct;
       if (!this.hasToken()) {
+        this.appliedStateKey = stateKey;
         this.addLog(
           'lifx',
           `[Preview] Applied ${team.shortDisplayName} ${pct}/${secPct} split on "${this.config.selector}" (${pct}% ${team.primaryColor}, ${secPct}% ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -993,6 +1017,7 @@ class BrowserSyncEngine {
         method: 'PUT',
         body: JSON.stringify({ states }),
       });
+      this.appliedStateKey = stateKey;
       this.addLog(
         'lifx',
         `Applied ${team.shortDisplayName} ${pct}/${secPct} split on "${this.config.selector}" (${primaryCount} primary ${team.primaryColor}, ${secondaryCount} secondary ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -1006,6 +1031,7 @@ class BrowserSyncEngine {
         : team.primaryColor;
 
     if (!this.hasToken()) {
+      this.appliedStateKey = stateKey;
       this.addLog(
         'lifx',
         `[Preview] Set "${this.config.selector}" to ${team.shortDisplayName} (${colorHex}) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -1022,6 +1048,7 @@ class BrowserSyncEngine {
         duration: 0.75,
       }),
     });
+    this.appliedStateKey = stateKey;
     this.addLog(
       'lifx',
       `Set "${this.config.selector}" to ${team.shortDisplayName} (${colorHex}) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -1113,41 +1140,31 @@ class BrowserSyncEngine {
         this.penaltyHoldTimer = null;
       }
       this.setPreviewEffect('penalty', 'FLAG on the Play! (Holding 10s)', 10800, '#FFD600', '#FFD600');
-      if (!this.hasToken()) {
-        this.addLog(
-          'lifx',
-          `[Preview] FLAG: faded "${this.config.selector}" to solid yellow (#FFD600), holding 10s then fading back to team colors.`,
-        );
-        return;
-      }
-      await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          power: 'on',
-          color: '#FFD600',
-          brightness: this.config.brightness,
-          duration: 0.8,
-        }),
-      });
+      await this.applyPenaltyYellow();
       this.addLog(
         'lifx',
-        `FLAG: faded "${this.config.selector}" to solid yellow (#FFD600). Holding 10s before returning to team colors.`,
+        `${this.hasToken() ? '' : '[Preview] '}FLAG: faded "${this.config.selector}" to solid yellow (#FFD600). Holding 10s before reconciling back to game state.`,
       );
       this.penaltyHoldTimer = window.setTimeout(() => {
         this.penaltyHoldTimer = null;
-        if (this.config.baseColorMode !== 'keep') {
-          void this.applyTeamColor().catch((err) => {
+        this.appliedStateKey = null;
+        if (this.activeGame) {
+          void this.reconcileGameState(this.activeGame).catch((err) => {
             this.addLog(
               'warn',
-              `Could not restore team colors after flag: ${err instanceof Error ? err.message : String(err)}`,
+              `Could not reconcile lights after flag: ${err instanceof Error ? err.message : String(err)}`,
             );
           });
+        } else if (this.config.baseColorMode !== 'keep') {
+          void this.applyTeamColor().catch(() => {});
         }
       }, 10000);
       return;
     }
 
     if (kind === 'touchdown') {
+      this.celebrationActiveUntil = Date.now() + 6200;
+      this.appliedStateKey = null;
       this.setPreviewEffect('breathe', `${teamName} Touchdown!`, 6000, secondary, primary);
       if (!this.hasToken()) {
         this.addLog('lifx', `[Preview] Touchdown FADE on "${this.config.selector}" (${secondary} ↔ ${primary}, 6 cycles).`);
@@ -1159,6 +1176,8 @@ class BrowserSyncEngine {
     }
 
     if (kind === 'field_goal') {
+      this.celebrationActiveUntil = Date.now() + 7400;
+      this.appliedStateKey = null;
       this.setPreviewEffect('breathe', `${teamName} Field Goal!`, 7200, secondary, primary);
       if (!this.hasToken()) {
         this.addLog('lifx', `[Preview] Field Goal FADE on "${this.config.selector}" (${secondary} ↔ ${primary}, 4 cycles).`);
@@ -1170,6 +1189,8 @@ class BrowserSyncEngine {
     }
 
     if (kind === 'opponent_score') {
+      this.celebrationActiveUntil = Date.now() + 5600;
+      this.appliedStateKey = null;
       const opponent = teamOverride ?? this.getOpponentTeam();
       const oppTeam: TeamInfo = opponent ?? {
         abbreviation: 'OPP',
@@ -1243,6 +1264,7 @@ class BrowserSyncEngine {
         duration: 1.5,
       }),
     });
+    this.appliedStateKey = `intermission:${this.config.selector}:${this.config.brightness.toFixed(2)}`;
     this.addLog(
       'lifx',
       `Set "${this.config.selector}" to incandescent white (kelvin:2700) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -1276,6 +1298,7 @@ class BrowserSyncEngine {
         duration: 1.5,
       }),
     });
+    this.appliedStateKey = 'final';
     this.addLog(
       'lifx',
       `Reset "${this.config.selector}" to 75% white light (kelvin:3500).`,
