@@ -1,5 +1,11 @@
 import { findTeamByAbbr, normalizeTeamAbbr } from './teams.js';
-import type { GameCompetitor, GameState, GameSummary, TeamInfo } from './types.js';
+import type {
+  GameCompetitor,
+  GameState,
+  GameSummary,
+  LastPlayInfo,
+  TeamInfo,
+} from './types.js';
 
 const SCOREBOARD_URL =
   'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
@@ -50,6 +56,18 @@ interface EspnEventRaw {
         shortName?: string;
       };
     }>;
+    situation?: {
+      possession?: string;
+      downDistanceText?: string;
+      lastPlay?: {
+        id?: string;
+        text?: string;
+        penalty?: unknown;
+        type?: {
+          text?: string;
+        };
+      };
+    };
   }>;
 }
 
@@ -153,6 +171,33 @@ export async function fetchNflScoreboard(date?: string): Promise<GameSummary[]> 
     const awayRaw = competitors.find((c) => c.homeAway === 'away');
     if (!homeRaw || !awayRaw) continue;
 
+    const home = mapCompetitor(homeRaw);
+    const away = mapCompetitor(awayRaw);
+    const situation = competition?.situation;
+    const possessionTeamAbbr = situation?.possession
+      ? home.team.id === situation.possession
+        ? home.team.abbreviation
+        : away.team.id === situation.possession
+          ? away.team.abbreviation
+          : undefined
+      : undefined;
+
+    let lastPlay: LastPlayInfo | undefined;
+    if (situation?.lastPlay?.id) {
+      const typeText = situation.lastPlay.type?.text ?? '';
+      const text = situation.lastPlay.text ?? '';
+      const isPenalty =
+        Boolean(situation.lastPlay.penalty) ||
+        typeText.toUpperCase().includes('PENALTY') ||
+        /\bPENALTY\b/i.test(text);
+      lastPlay = {
+        id: situation.lastPlay.id,
+        typeText,
+        text,
+        isPenalty,
+      };
+    }
+
     games.push({
       id: event.id,
       name: event.name ?? `${awayRaw.team?.displayName ?? ''} at ${homeRaw.team?.displayName ?? ''}`,
@@ -163,10 +208,13 @@ export async function fetchNflScoreboard(date?: string): Promise<GameSummary[]> 
       statusShortDetail: event.status?.type?.shortDetail ?? 'Scheduled',
       period: event.status?.period ?? 0,
       displayClock: event.status?.displayClock ?? '0:00',
-      home: mapCompetitor(homeRaw),
-      away: mapCompetitor(awayRaw),
+      home,
+      away,
       venue: competition?.venue?.fullName,
       broadcasts: extractAllowedBroadcasts(competition),
+      possessionTeamAbbr,
+      downDistanceText: situation?.downDistanceText,
+      lastPlay,
     });
   }
 

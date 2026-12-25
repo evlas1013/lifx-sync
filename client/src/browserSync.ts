@@ -5,6 +5,7 @@ import type {
   GameCompetitor,
   GameState,
   GameSummary,
+  LastPlayInfo,
   LastScoreEvent,
   LifxSelectorOption,
   PendingCelebration,
@@ -27,6 +28,8 @@ interface StoredConfig {
   selectedTeamAbbr: string;
   selectedGameId: string | null;
   followTeamAbbr: string | null;
+  followPossession: boolean;
+  flashOnPenalty: boolean;
   baseColorMode: BaseColorMode;
   brightness: number;
   broadcastDelaySec: number;
@@ -42,6 +45,8 @@ const DEFAULT_CONFIG: StoredConfig = {
   selectedTeamAbbr: 'KC',
   selectedGameId: null,
   followTeamAbbr: 'KC',
+  followPossession: false,
+  flashOnPenalty: true,
   baseColorMode: 'split',
   brightness: 0.75,
   broadcastDelaySec: 0,
@@ -87,6 +92,16 @@ interface EspnEventRaw {
     competitors?: EspnCompetitorRaw[];
     broadcasts?: Array<{ names?: string[] }>;
     geoBroadcasts?: Array<{ media?: { shortName?: string } }>;
+    situation?: {
+      possession?: string;
+      downDistanceText?: string;
+      lastPlay?: {
+        id?: string;
+        text?: string;
+        penalty?: unknown;
+        type?: { text?: string };
+      };
+    };
   }>;
 }
 
@@ -220,6 +235,8 @@ function describeScore(kind: ScoreKind, teamName: string, delta: number): string
       return `${teamName} Safety! (+${delta})`;
     case 'opponent_score':
       return `Opponent scored (+${delta})`;
+    case 'penalty':
+      return 'FLAG on the play!';
     default:
       return `${teamName} scored (+${delta})`;
   }
@@ -232,6 +249,8 @@ class BrowserSyncEngine {
   private previewTimer: number | null = null;
   private lastScores = new Map<string, { home: number; away: number }>();
   private lastGameStates = new Map<string, GameState>();
+  private lastPossession = new Map<string, string>();
+  private lastPenaltyPlayIds = new Map<string, string>();
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
@@ -429,6 +448,33 @@ class BrowserSyncEngine {
       const awayRaw = comp?.competitors?.find((c) => c.homeAway === 'away');
       if (!homeRaw || !awayRaw) continue;
 
+      const home = mapCompetitor(homeRaw);
+      const away = mapCompetitor(awayRaw);
+      const situation = comp?.situation;
+      const possessionTeamAbbr = situation?.possession
+        ? home.team.id === situation.possession
+          ? home.team.abbreviation
+          : away.team.id === situation.possession
+            ? away.team.abbreviation
+            : undefined
+        : undefined;
+
+      let lastPlay: LastPlayInfo | undefined;
+      if (situation?.lastPlay?.id) {
+        const typeText = situation.lastPlay.type?.text ?? '';
+        const text = situation.lastPlay.text ?? '';
+        const isPenalty =
+          Boolean(situation.lastPlay.penalty) ||
+          typeText.toUpperCase().includes('PENALTY') ||
+          /\bPENALTY\b/i.test(text);
+        lastPlay = {
+          id: situation.lastPlay.id,
+          typeText,
+          text,
+          isPenalty,
+        };
+      }
+
       games.push({
         id: event.id,
         name: event.name ?? '',
@@ -439,10 +485,13 @@ class BrowserSyncEngine {
         statusShortDetail: event.status?.type?.shortDetail ?? 'Scheduled',
         period: event.status?.period ?? 0,
         displayClock: event.status?.displayClock ?? '0:00',
-        home: mapCompetitor(homeRaw),
-        away: mapCompetitor(awayRaw),
+        home,
+        away,
         venue: comp?.venue?.fullName,
         broadcasts: extractAllowedBroadcasts(comp),
+        possessionTeamAbbr,
+        downDistanceText: situation?.downDistanceText,
+        lastPlay,
       });
     }
 
@@ -542,6 +591,8 @@ class BrowserSyncEngine {
     if (this.config.selectedGameId !== prevGameId) {
       this.lastScores.clear();
       this.lastGameStates.clear();
+      this.lastPossession.clear();
+      this.lastPenaltyPlayIds.clear();
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -662,6 +713,64 @@ class BrowserSyncEngine {
           );
         });
         return;
+      }
+
+      const prevPoss = this.lastPossession.get(targetGame.id);
+      if (targetGame.possessionTeamAbbr) {
+        this.lastPossession.set(targetGame.id, targetGame.possessionTeamAbbr);
+        if (
+          this.config.followPossession &&
+          targetGame.possessionTeamAbbr !== prevPoss
+        ) {
+          const possTeam =
+            targetGame.home.team.abbreviation === targetGame.possessionTeamAbbr
+              ? targetGame.home.team
+              : targetGame.away.team;
+          this.config.followTeamAbbr = possTeam.abbreviation;
+          saveConfig(this.config);
+          this.addLog(
+            'info',
+            `Possession: ${possTeam.displayName} — switching lights to their colors.`,
+          );
+          if (this.config.baseColorMode !== 'keep') {
+            void this.applyTeamColor().catch((err) => {
+              this.addLog(
+                'warn',
+                `Could not switch colors on possession change: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            });
+          }
+        }
+      }
+
+      if (
+        this.config.flashOnPenalty &&
+        targetGame.state === 'in' &&
+        targetGame.lastPlay?.isPenalty
+      ) {
+        const lastPenId = this.lastPenaltyPlayIds.get(targetGame.id);
+        if (lastPenId !== targetGame.lastPlay.id) {
+          this.lastPenaltyPlayIds.set(targetGame.id, targetGame.lastPlay.id);
+          const delayMs = this.config.broadcastDelaySec * 1000;
+          const penText = targetGame.lastPlay.text || 'Penalty on the play';
+          this.addLog(
+            'warn',
+            delayMs > 0
+              ? `🚩 FLAG! ${penText} — queued for ${this.config.broadcastDelaySec}s delay.`
+              : `🚩 FLAG! ${penText}`,
+            Date.now(),
+          );
+          if (delayMs === 0) {
+            void this.triggerCelebration('penalty');
+          } else {
+            const penTimerId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            const timer = window.setTimeout(() => {
+              this.delayTimers.delete(penTimerId);
+              void this.triggerCelebration('penalty');
+            }, delayMs);
+            this.delayTimers.set(penTimerId, timer);
+          }
+        }
       }
 
       if (!prev) {
@@ -915,6 +1024,34 @@ class BrowserSyncEngine {
       primaryColor: primary,
       secondaryColor: secondary,
     };
+
+    if (kind === 'penalty') {
+      this.setPreviewEffect('penalty', 'FLAG on the Play!', 2800, '#FFD600', '#B45309');
+      if (!this.hasToken()) {
+        this.addLog(
+          'lifx',
+          `[Preview] FLAG yellow flash on "${this.config.selector}" (#FFD600 for ~2.5s, then back to team colors).`,
+        );
+        return;
+      }
+      await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/effects/breathe`, {
+        method: 'POST',
+        body: JSON.stringify({
+          color: '#FFD600 brightness:0.95',
+          from_color: '#FFD600 brightness:0.55',
+          period: 1.25,
+          cycles: 2,
+          persist: false,
+          power_on: true,
+          peak: 0.5,
+        }),
+      });
+      this.addLog(
+        'lifx',
+        `Triggered FLAG yellow flash on "${this.config.selector}" (~2.5s, returning to team colors).`,
+      );
+      return;
+    }
 
     if (kind === 'touchdown') {
       this.setPreviewEffect('breathe', `${teamName} Touchdown!`, 6000, secondary, primary);
