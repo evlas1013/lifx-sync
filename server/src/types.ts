@@ -99,6 +99,7 @@ export interface SyncConfig {
   followPossession: boolean;
   flashOnPenalty: boolean;
   baseColorMode: BaseColorMode;
+  primarySplitPercent: number; // 0 to 100
   brightness: number; // 0.1 to 1.0
   broadcastDelaySec: number; // 0 to 120
   pollIntervalSec: number; // 10 to 60

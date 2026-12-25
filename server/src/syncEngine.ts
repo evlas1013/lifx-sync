@@ -175,7 +175,7 @@ export class SyncEngine {
         this.config.baseColorMode === 'keep'
           ? 'Keeping Bulb Color'
           : this.config.baseColorMode === 'split'
-            ? `${team?.shortDisplayName ?? 'Team'} 75/25 Split`
+            ? `${team?.shortDisplayName ?? 'Team'} ${this.config.primarySplitPercent}/${100 - this.config.primarySplitPercent} Split`
             : `${team?.shortDisplayName ?? 'Team'} ${this.config.baseColorMode === 'secondary' ? 'Secondary' : 'Primary'}`,
       effectUntil: null,
     };
@@ -236,10 +236,15 @@ export class SyncEngine {
     const prevTeam = this.config.selectedTeamAbbr;
     const prevFollowTeam = this.config.followTeamAbbr;
     const prevColorMode = this.config.baseColorMode;
+    const prevSplit = this.config.primarySplitPercent;
 
     this.config = {
       ...this.config,
       ...patch,
+      primarySplitPercent: Math.min(
+        100,
+        Math.max(0, Math.round(patch.primarySplitPercent ?? this.config.primarySplitPercent)),
+      ),
       brightness: Math.min(1, Math.max(0.1, patch.brightness ?? this.config.brightness)),
       broadcastDelaySec: Math.min(
         120,
@@ -270,7 +275,9 @@ export class SyncEngine {
       this.config.followTeamAbbr !== prevFollowTeam ||
       this.config.selectedTeamAbbr !== prevTeam ||
       this.config.selectedGameId !== prevGameId;
-    const colorModeChanged = this.config.baseColorMode !== prevColorMode;
+    const colorModeChanged =
+      this.config.baseColorMode !== prevColorMode ||
+      this.config.primarySplitPercent !== prevSplit;
 
     if (this.preview.effect === 'solid') {
       this.setPreviewSolid();
@@ -568,10 +575,12 @@ export class SyncEngine {
     this.setPreviewSolid();
 
     if (this.config.baseColorMode === 'split') {
+      const pct = this.config.primarySplitPercent;
+      const secPct = 100 - pct;
       if (!this.lifx.hasToken()) {
         this.addLog(
           'lifx',
-          `[Preview] Applied ${team.shortDisplayName} 75/25 split on "${this.config.selector}" (75% ${team.primaryColor}, 25% ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
+          `[Preview] Applied ${team.shortDisplayName} ${pct}/${secPct} split on "${this.config.selector}" (${pct}% ${team.primaryColor}, ${secPct}% ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
         );
         return;
       }
@@ -583,9 +592,8 @@ export class SyncEngine {
       }
 
       const sorted = [...lights].sort((a, b) => a.label.localeCompare(b.label));
-      const secondaryCount =
-        sorted.length >= 2 ? Math.max(1, Math.round(sorted.length * 0.25)) : 0;
-      const primaryCount = sorted.length - secondaryCount;
+      const primaryCount = Math.round(sorted.length * (pct / 100));
+      const secondaryCount = sorted.length - primaryCount;
 
       const states = sorted.map((light, idx) => ({
         selector: `id:${light.id}`,
@@ -598,7 +606,7 @@ export class SyncEngine {
       await this.lifx.setStates(states);
       this.addLog(
         'lifx',
-        `Applied ${team.shortDisplayName} 75/25 split on "${this.config.selector}" (${primaryCount} primary ${team.primaryColor}, ${secondaryCount} secondary ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
+        `Applied ${team.shortDisplayName} ${pct}/${secPct} split on "${this.config.selector}" (${primaryCount} primary ${team.primaryColor}, ${secondaryCount} secondary ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
       );
       return;
     }
@@ -650,9 +658,9 @@ export class SyncEngine {
       const lights = await this.lifx.listLights(this.config.selector);
       if (lights.length > 0) {
         const sorted = [...lights].sort((a, b) => a.label.localeCompare(b.label));
-        const secondaryCount =
-          sorted.length >= 2 ? Math.max(1, Math.round(sorted.length * 0.25)) : 0;
-        const primaryCount = sorted.length - secondaryCount;
+        const primaryCount = Math.round(
+          sorted.length * (this.config.primarySplitPercent / 100),
+        );
 
         await Promise.all(
           sorted.map((light, idx) => {
