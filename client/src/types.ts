@@ -19,6 +19,13 @@ export interface GameCompetitor {
 
 export type GameState = 'pre' | 'in' | 'post';
 
+export interface LastPlayInfo {
+  id: string;
+  typeText: string;
+  text: string;
+  isPenalty: boolean;
+}
+
 export interface GameSummary {
   id: string;
   name: string;
@@ -33,6 +40,9 @@ export interface GameSummary {
   away: GameCompetitor;
   venue?: string;
   broadcasts?: string[];
+  possessionTeamAbbr?: string;
+  downDistanceText?: string;
+  lastPlay?: LastPlayInfo;
 }
 
 export interface LifxSelectorOption {
@@ -52,13 +62,16 @@ export type ScoreKind =
   | 'two_point'
   | 'safety'
   | 'generic'
-  | 'opponent_score';
+  | 'opponent_score'
+  | 'penalty';
 
 export interface PublicSyncConfig {
   selector: string;
   selectedTeamAbbr: string;
   selectedGameId: string | null;
   followTeamAbbr: string | null;
+  followPossession: boolean;
+  flashOnPenalty: boolean;
   baseColorMode: BaseColorMode;
   brightness: number;
   broadcastDelaySec: number;
@@ -75,7 +88,7 @@ export interface BulbPreviewState {
   color: string;
   secondaryColor: string;
   brightness: number;
-  effect: 'solid' | 'pulse' | 'breathe' | 'opponent';
+  effect: 'solid' | 'pulse' | 'breathe' | 'opponent' | 'penalty';
   effectLabel: string;
   effectUntil: number | null;
 }

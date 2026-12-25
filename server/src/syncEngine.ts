@@ -40,6 +40,8 @@ function describeScore(kind: ScoreKind, teamName: string, delta: number): string
       return `${teamName} Safety! (+${delta})`;
     case 'opponent_score':
       return `Opponent scored (+${delta})`;
+    case 'penalty':
+      return 'FLAG on the play!';
     default:
       return `${teamName} scored (+${delta})`;
   }
@@ -53,6 +55,8 @@ export class SyncEngine {
   private previewTimer: NodeJS.Timeout | null = null;
   private lastScores = new Map<string, { home: number; away: number }>();
   private lastGameStates = new Map<string, GameSummary['state']>();
+  private lastPossession = new Map<string, string>();
+  private lastPenaltyPlayIds = new Map<string, string>();
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
@@ -255,6 +259,8 @@ export class SyncEngine {
     if (this.config.selectedGameId !== prevGameId) {
       this.lastScores.clear();
       this.lastGameStates.clear();
+      this.lastPossession.clear();
+      this.lastPenaltyPlayIds.clear();
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -373,6 +379,65 @@ export class SyncEngine {
           );
         });
         return;
+      }
+
+      const prevPoss = this.lastPossession.get(targetGame.id);
+      if (targetGame.possessionTeamAbbr) {
+        this.lastPossession.set(targetGame.id, targetGame.possessionTeamAbbr);
+        if (
+          this.config.followPossession &&
+          targetGame.possessionTeamAbbr !== prevPoss
+        ) {
+          const possTeam =
+            targetGame.home.team.abbreviation === targetGame.possessionTeamAbbr
+              ? targetGame.home.team
+              : targetGame.away.team;
+          this.config.followTeamAbbr = possTeam.abbreviation;
+          saveConfig(this.config);
+          this.addLog(
+            'info',
+            `Possession: ${possTeam.displayName} — switching lights to their colors.`,
+          );
+          if (this.config.baseColorMode !== 'keep') {
+            void this.applyTeamBaseColor(possTeam).catch((err) => {
+              this.addLog(
+                'warn',
+                `Could not switch colors on possession change: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            });
+          }
+        }
+      }
+
+      if (
+        this.config.flashOnPenalty &&
+        targetGame.state === 'in' &&
+        targetGame.lastPlay?.isPenalty
+      ) {
+        const lastPenId = this.lastPenaltyPlayIds.get(targetGame.id);
+        if (lastPenId !== targetGame.lastPlay.id) {
+          this.lastPenaltyPlayIds.set(targetGame.id, targetGame.lastPlay.id);
+          const delayMs = this.config.broadcastDelaySec * 1000;
+          const penText = targetGame.lastPlay.text || 'Penalty on the play';
+          this.addLog(
+            'warn',
+            delayMs > 0
+              ? `🚩 FLAG! ${penText} — queued for ${this.config.broadcastDelaySec}s delay.`
+              : `🚩 FLAG! ${penText}`,
+            undefined,
+            Date.now(),
+          );
+          if (delayMs === 0) {
+            void this.triggerCelebration('penalty');
+          } else {
+            const penTimerId = crypto.randomUUID();
+            const timer = setTimeout(() => {
+              this.delayTimers.delete(penTimerId);
+              void this.triggerCelebration('penalty');
+            }, delayMs);
+            this.delayTimers.set(penTimerId, timer);
+          }
+        }
       }
 
       if (!prev) {
@@ -635,6 +700,31 @@ export class SyncEngine {
       primaryColor: primary,
       secondaryColor: secondary,
     };
+
+    if (kind === 'penalty') {
+      this.setPreviewEffect('penalty', 'FLAG on the Play!', 2800, '#FFD600', '#B45309');
+      if (!this.lifx.hasToken()) {
+        this.addLog(
+          'lifx',
+          `[Preview] FLAG yellow flash on "${this.config.selector}" (#FFD600 for ~2.5s, then back to team colors).`,
+        );
+        return;
+      }
+      await this.lifx.breathe(this.config.selector, {
+        color: '#FFD600 brightness:0.95',
+        from_color: '#FFD600 brightness:0.55',
+        period: 1.25,
+        cycles: 2,
+        persist: false,
+        power_on: true,
+        peak: 0.5,
+      });
+      this.addLog(
+        'lifx',
+        `Triggered FLAG yellow flash on "${this.config.selector}" (~2.5s, returning to team colors).`,
+      );
+      return;
+    }
 
     if (kind === 'touchdown') {
       this.setPreviewEffect('breathe', `${teamName} Touchdown!`, 6000, secondary, primary);

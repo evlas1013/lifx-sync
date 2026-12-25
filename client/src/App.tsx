@@ -404,35 +404,51 @@ export default function App() {
               <div className="card-subtitle">
                 Current TV delay offset:{' '}
                 <strong>{config?.broadcastDelaySec ?? 0}s</strong>
-                {status?.lastScoreEvent
-                  ? ` · Last score: ${status.lastScoreEvent.label}`
-                  : ' · Waiting for a scoring play to auto-sync lag'}
+                {status?.activeGame?.downDistanceText
+                  ? ` · ${status.activeGame.downDistanceText}`
+                  : status?.lastScoreEvent
+                    ? ` · Last score: ${status.lastScoreEvent.label}`
+                    : ' · Waiting for a scoring play to auto-sync lag'}
               </div>
             </div>
 
-            <button
-              className="btn auto-lag-btn"
-              onClick={() => handleAutoSyncLag()}
-              disabled={!status?.lastScoreEvent || busy === 'lag'}
-              title={
-                status?.lastScoreEvent
-                  ? `Measure time since: ${status.lastScoreEvent.label}`
-                  : 'Wait for a scoring play to auto-sync TV lag'
-              }
-            >
-              <Clock size={15} />
-              {status?.lastScoreEvent
-                ? `Update Lag · Saw It on TV (${Math.min(
-                    120,
-                    Math.max(
-                      0,
-                      Math.round(
-                        (now - status.lastScoreEvent.detectedAt) / 1000,
+            <div className="lag-bar-actions">
+              <button
+                className={`btn btn-sm ${
+                  config?.followPossession ? 'btn-primary' : ''
+                }`}
+                onClick={() =>
+                  updateConfig({ followPossession: !config?.followPossession })
+                }
+                title="Automatically switch lights to whichever team currently has the ball"
+              >
+                🏈 {config?.followPossession ? 'Following Ball' : 'Follow the Ball'}
+              </button>
+
+              <button
+                className="btn auto-lag-btn"
+                onClick={() => handleAutoSyncLag()}
+                disabled={!status?.lastScoreEvent || busy === 'lag'}
+                title={
+                  status?.lastScoreEvent
+                    ? `Measure time since: ${status.lastScoreEvent.label}`
+                    : 'Wait for a scoring play to auto-sync TV lag'
+                }
+              >
+                <Clock size={15} />
+                {status?.lastScoreEvent
+                  ? `Update Lag · Saw It on TV (${Math.min(
+                      120,
+                      Math.max(
+                        0,
+                        Math.round(
+                          (now - status.lastScoreEvent.detectedAt) / 1000,
+                        ),
                       ),
-                    ),
-                  )}s ago)`
-                : 'Update Lag'}
-            </button>
+                    )}s ago)`
+                  : 'Update Lag'}
+              </button>
+            </div>
           </section>
 
           <section className="card">
@@ -570,6 +586,17 @@ export default function App() {
                                       )}
                                       <span className="team-name">
                                         {side.team.displayName}
+                                        {game.state === 'in' &&
+                                          game.possessionTeamAbbr ===
+                                            side.team.abbreviation && (
+                                            <span
+                                              className="possession-icon"
+                                              title="Has the ball"
+                                            >
+                                              {' '}
+                                              🏈
+                                            </span>
+                                          )}
                                       </span>
                                       <button
                                         className={`follow-chip ${
@@ -709,6 +736,14 @@ export default function App() {
                 title="Tests the full score queue including your broadcast delay offset"
               >
                 <Clock size={14} /> Simulate TD
+              </button>
+              <button
+                className="btn btn-sm auto-lag-btn"
+                onClick={() => handleTest('penalty')}
+                disabled={busy === 'test-penalty'}
+                title="Fades lights to penalty yellow for ~2.5s then returns to team colors"
+              >
+                🚩 Flag on Play
               </button>
             </div>
           </section>
@@ -994,6 +1029,26 @@ export default function App() {
                   }
                 />
                 Dim and pulse in opponent&apos;s colors when they score
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={config?.followPossession ?? false}
+                  onChange={(e) =>
+                    updateConfig({ followPossession: e.target.checked })
+                  }
+                />
+                Follow whichever team has the ball (possession mode)
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={config?.flashOnPenalty ?? true}
+                  onChange={(e) =>
+                    updateConfig({ flashOnPenalty: e.target.checked })
+                  }
+                />
+                Fade to yellow (~2.5s) when a penalty flag is thrown
               </label>
             </div>
           </div>

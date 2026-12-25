@@ -330,6 +330,27 @@ select {
   animation: lifx-opponent 1.8s ease-in-out infinite;
 }
 
+.bulb-orb.effect-penalty {
+  animation: lifx-penalty 1.25s ease-in-out infinite;
+}
+
+@keyframes lifx-penalty {
+  0%, 100% {
+    background: #ffd600;
+    opacity: 0.95;
+    transform: scale(1.04);
+    box-shadow:
+      0 0 36px #ffd600,
+      0 0 76px rgba(255, 214, 0, 0.7);
+  }
+  50% {
+    background: #ca8a04;
+    opacity: 0.65;
+    transform: scale(0.98);
+    box-shadow: 0 0 22px rgba(250, 204, 21, 0.55);
+  }
+}
+
 @keyframes lifx-pulse {
   0%, 100% {
     background: var(--bulb-secondary, #ffb81c);
@@ -776,6 +797,18 @@ select {
 .lag-bar-title {
   font-size: 1rem;
   font-weight: 700;
+}
+
+.lag-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.possession-icon {
+  font-size: 0.85em;
+  opacity: 0.95;
 }
 
 .log-item {
