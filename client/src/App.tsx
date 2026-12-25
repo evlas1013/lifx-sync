@@ -966,19 +966,25 @@ export default function App() {
               </div>
 
               <div className="field">
-                <label>Poll Interval</label>
-                <select
-                  className="select"
+                <label>
+                  <span>ESPN Poll Interval</span>
+                  <span>Every {config?.pollIntervalSec ?? 15}s</span>
+                </label>
+                <input
+                  className="range"
+                  type="range"
+                  min={1}
+                  max={30}
+                  step={1}
                   value={config?.pollIntervalSec ?? 15}
                   onChange={(e) =>
                     updateConfig({ pollIntervalSec: Number(e.target.value) })
                   }
-                >
-                  <option value={10}>Every 10s</option>
-                  <option value={15}>Every 15s (recommended)</option>
-                  <option value={20}>Every 20s</option>
-                  <option value={30}>Every 30s</option>
-                </select>
+                />
+                <small>
+                  Lower = faster reaction &amp; less timing variability. Very
+                  aggressive polling (&lt;3s) may hit unofficial ESPN limits.
+                </small>
               </div>
             </div>
 

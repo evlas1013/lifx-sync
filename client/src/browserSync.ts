@@ -255,6 +255,7 @@ class BrowserSyncEngine {
   private lastGameStates = new Map<string, GameState>();
   private lastPossession = new Map<string, string>();
   private lastPenaltyPlayIds = new Map<string, string>();
+  private isPolling = false;
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
@@ -616,6 +617,10 @@ class BrowserSyncEngine {
       100,
       Math.max(0, Math.round(this.config.primarySplitPercent)),
     );
+    this.config.pollIntervalSec = Math.min(
+      60,
+      Math.max(1, Math.round(this.config.pollIntervalSec)),
+    );
 
     if (this.config.selectedGameId !== prevGameId) {
       this.lastScores.clear();
@@ -709,6 +714,8 @@ class BrowserSyncEngine {
   }
 
   private async pollOnce(): Promise<void> {
+    if (this.isPolling) return;
+    this.isPolling = true;
     try {
       const games = await this.refreshGames();
       const targetGame = this.config.selectedGameId
@@ -838,6 +845,8 @@ class BrowserSyncEngine {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.addLog('error', `Scoreboard poll failed: ${msg}`);
+    } finally {
+      this.isPolling = false;
     }
   }
 
