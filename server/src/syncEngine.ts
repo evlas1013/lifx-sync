@@ -58,6 +58,7 @@ export class SyncEngine {
   private lastGameStates = new Map<string, GameSummary['state']>();
   private lastPossession = new Map<string, string>();
   private lastPenaltyPlayIds = new Map<string, string>();
+  private lastIntermissionState = new Map<string, boolean>();
   private isPolling = false;
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
@@ -268,6 +269,7 @@ export class SyncEngine {
       this.lastGameStates.clear();
       this.lastPossession.clear();
       this.lastPenaltyPlayIds.clear();
+      this.lastIntermissionState.clear();
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -394,6 +396,41 @@ export class SyncEngine {
           );
         });
         return;
+      }
+
+      const isBetweenQuarters =
+        targetGame.state === 'in' &&
+        /halftime|end of/i.test(targetGame.statusShortDetail);
+      const prevIntermission = this.lastIntermissionState.get(targetGame.id);
+      this.lastIntermissionState.set(targetGame.id, isBetweenQuarters);
+
+      if (isBetweenQuarters && prevIntermission !== true) {
+        this.addLog(
+          'info',
+          `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`,
+        );
+        void this.setIncandescentWhite(targetGame.statusShortDetail).catch((err) => {
+          this.addLog(
+            'warn',
+            `Could not set incandescent white: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      } else if (
+        prevIntermission === true &&
+        !isBetweenQuarters &&
+        targetGame.state === 'in' &&
+        this.config.baseColorMode !== 'keep'
+      ) {
+        this.addLog(
+          'info',
+          `Play resumed (${targetGame.statusShortDetail}) — returning to team colors.`,
+        );
+        void this.applyTeamBaseColor().catch((err) => {
+          this.addLog(
+            'warn',
+            `Could not restore team colors after break: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
       }
 
       const prevPoss = this.lastPossession.get(targetGame.id);
@@ -848,6 +885,36 @@ export class SyncEngine {
     }
     await this.runSplitEffect('breathe', activeTeam, 1.1, 3);
     this.addLog('lifx', `Triggered ${label} FADE on "${this.config.selector}".`);
+  }
+
+  async setIncandescentWhite(label = 'Intermission'): Promise<void> {
+    this.preview = {
+      color: '#FFD9A0',
+      secondaryColor: '#FFF0D4',
+      brightness: this.config.brightness,
+      effect: 'solid',
+      effectLabel: `${label} · Incandescent White`,
+      effectUntil: null,
+    };
+
+    if (!this.lifx.hasToken()) {
+      this.addLog(
+        'lifx',
+        `[Preview] Set "${this.config.selector}" to incandescent white (kelvin:2700) at ${Math.round(this.config.brightness * 100)}%.`,
+      );
+      return;
+    }
+
+    await this.lifx.setState(this.config.selector, {
+      power: 'on',
+      color: 'kelvin:2700 saturation:0',
+      brightness: this.config.brightness,
+      duration: 1.5,
+    });
+    this.addLog(
+      'lifx',
+      `Set "${this.config.selector}" to incandescent white (kelvin:2700) at ${Math.round(this.config.brightness * 100)}%.`,
+    );
   }
 
   async resetLightsToWhite(): Promise<void> {
