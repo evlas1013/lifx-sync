@@ -702,26 +702,26 @@ export class SyncEngine {
     };
 
     if (kind === 'penalty') {
-      this.setPreviewEffect('penalty', 'FLAG on the Play!', 2800, '#FFD600', '#B45309');
+      this.setPreviewEffect('penalty', 'FLAG on the Play!', 10000, '#FFD600', '#B45309');
       if (!this.lifx.hasToken()) {
         this.addLog(
           'lifx',
-          `[Preview] FLAG yellow flash on "${this.config.selector}" (#FFD600 for ~2.5s, then back to team colors).`,
+          `[Preview] FLAG yellow flash on "${this.config.selector}" (#FFD600 for ~10s, then back to team colors).`,
         );
         return;
       }
       await this.lifx.breathe(this.config.selector, {
         color: '#FFD600 brightness:0.95',
         from_color: '#FFD600 brightness:0.55',
-        period: 1.25,
-        cycles: 2,
+        period: 2.5,
+        cycles: 4,
         persist: false,
         power_on: true,
         peak: 0.5,
       });
       this.addLog(
         'lifx',
-        `Triggered FLAG yellow flash on "${this.config.selector}" (~2.5s, returning to team colors).`,
+        `Triggered FLAG yellow flash on "${this.config.selector}" (~10s, returning to team colors).`,
       );
       return;
     }
