@@ -256,6 +256,7 @@ class BrowserSyncEngine {
   private lastPossession = new Map<string, string>();
   private lastPenaltyPlayIds = new Map<string, string>();
   private lastIntermissionState = new Map<string, boolean>();
+  private lastIntermissionEnforcedAt = new Map<string, number>();
   private isPolling = false;
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
@@ -629,6 +630,7 @@ class BrowserSyncEngine {
       this.lastPossession.clear();
       this.lastPenaltyPlayIds.clear();
       this.lastIntermissionState.clear();
+      this.lastIntermissionEnforcedAt.clear();
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -765,23 +767,37 @@ class BrowserSyncEngine {
       const prevIntermission = this.lastIntermissionState.get(targetGame.id);
       this.lastIntermissionState.set(targetGame.id, isBetweenQuarters);
 
-      if (isBetweenQuarters && prevIntermission !== true) {
-        this.addLog(
-          'info',
-          `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`,
-        );
-        void this.setIncandescentWhite(targetGame.statusShortDetail).catch((err) => {
+      if (isBetweenQuarters) {
+        const lastEnforced = this.lastIntermissionEnforcedAt.get(targetGame.id) ?? 0;
+        const previewOverridden =
+          !this.preview.effectLabel.includes('Incandescent White');
+        const shouldEnforce =
+          prevIntermission !== true ||
+          previewOverridden ||
+          Date.now() - lastEnforced >= 30_000;
+
+        if (shouldEnforce) {
+          this.lastIntermissionEnforcedAt.set(targetGame.id, Date.now());
           this.addLog(
-            'warn',
-            `Could not set incandescent white: ${err instanceof Error ? err.message : String(err)}`,
+            'info',
+            prevIntermission !== true
+              ? `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`
+              : `Re-applying incandescent white (${targetGame.statusShortDetail}).`,
           );
-        });
+          void this.setIncandescentWhite(targetGame.statusShortDetail).catch((err) => {
+            this.addLog(
+              'warn',
+              `Could not set incandescent white: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }
       } else if (
         prevIntermission === true &&
         !isBetweenQuarters &&
         targetGame.state === 'in' &&
         this.config.baseColorMode !== 'keep'
       ) {
+        this.lastIntermissionEnforcedAt.delete(targetGame.id);
         this.addLog(
           'info',
           `Play resumed (${targetGame.statusShortDetail}) — returning to team colors.`,
@@ -798,6 +814,7 @@ class BrowserSyncEngine {
       if (targetGame.possessionTeamAbbr) {
         this.lastPossession.set(targetGame.id, targetGame.possessionTeamAbbr);
         if (
+          !isBetweenQuarters &&
           this.config.followPossession &&
           targetGame.possessionTeamAbbr !== prevPoss
         ) {
@@ -1135,6 +1152,13 @@ class BrowserSyncEngine {
       );
       this.penaltyHoldTimer = window.setTimeout(() => {
         this.penaltyHoldTimer = null;
+        const game = this.activeGame;
+        const inBreak =
+          game?.state === 'in' && /halftime|end of/i.test(game.statusShortDetail);
+        if (inBreak && game) {
+          void this.setIncandescentWhite(game.statusShortDetail).catch(() => {});
+          return;
+        }
         if (this.config.baseColorMode !== 'keep') {
           void this.applyTeamColor().catch((err) => {
             this.addLog(
