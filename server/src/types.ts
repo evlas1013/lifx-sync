@@ -102,7 +102,7 @@ export interface SyncConfig {
   primarySplitPercent: number; // 0 to 100
   brightness: number; // 0.1 to 1.0
   broadcastDelaySec: number; // 0 to 120
-  pollIntervalSec: number; // 10 to 60
+  pollIntervalSec: number; // 1 to 60
   celebrateOpponentScore: boolean;
   autoApplyBaseColor: boolean;
   enabled: boolean;

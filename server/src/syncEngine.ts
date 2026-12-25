@@ -58,6 +58,7 @@ export class SyncEngine {
   private lastGameStates = new Map<string, GameSummary['state']>();
   private lastPossession = new Map<string, string>();
   private lastPenaltyPlayIds = new Map<string, string>();
+  private isPolling = false;
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
   private lastPollAt: string | null = null;
@@ -252,7 +253,7 @@ export class SyncEngine {
       ),
       pollIntervalSec: Math.min(
         60,
-        Math.max(10, Math.round(patch.pollIntervalSec ?? this.config.pollIntervalSec)),
+        Math.max(1, Math.round(patch.pollIntervalSec ?? this.config.pollIntervalSec)),
       ),
     };
 
@@ -349,6 +350,8 @@ export class SyncEngine {
   }
 
   async pollOnce(): Promise<void> {
+    if (this.isPolling) return;
+    this.isPolling = true;
     try {
       const games = await this.refreshGames();
       const targetGame = this.config.selectedGameId
@@ -496,6 +499,8 @@ export class SyncEngine {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.addLog('error', `Scoreboard poll failed: ${msg}`);
+    } finally {
+      this.isPolling = false;
     }
   }
 
