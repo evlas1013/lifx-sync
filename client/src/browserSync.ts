@@ -79,6 +79,7 @@ interface EspnEventRaw {
   shortName?: string;
   date?: string;
   status?: {
+    clock?: number;
     period?: number;
     displayClock?: string;
     type?: {
@@ -476,16 +477,36 @@ class BrowserSyncEngine {
         };
       }
 
+      const state = event.status?.type?.state ?? 'pre';
+      const shortDetail = event.status?.type?.shortDetail ?? 'Scheduled';
+      const clockSeconds =
+        typeof event.status?.clock === 'number' ? event.status.clock : undefined;
+      const isStoppedStatus = /halftime|end of|final|delayed/i.test(shortDetail);
+      const isStoppedPlay = lastPlay
+        ? /timeout|incomplete|penalty|two-minute|touchdown|field goal|punt|kickoff|end of/i.test(
+            `${lastPlay.typeText} ${lastPlay.text}`,
+          )
+        : false;
+      const clockRunning =
+        state === 'in' &&
+        clockSeconds !== undefined &&
+        clockSeconds > 0 &&
+        !isStoppedStatus &&
+        !isStoppedPlay;
+
       games.push({
         id: event.id,
         name: event.name ?? '',
         shortName: event.shortName ?? '',
         date: event.date ?? '',
-        state: event.status?.type?.state ?? 'pre',
+        state,
         statusDetail: event.status?.type?.detail ?? 'Scheduled',
-        statusShortDetail: event.status?.type?.shortDetail ?? 'Scheduled',
+        statusShortDetail: shortDetail,
         period: event.status?.period ?? 0,
         displayClock: event.status?.displayClock ?? '0:00',
+        clockSeconds,
+        clockSyncedAt: Date.now(),
+        clockRunning,
         home,
         away,
         venue: comp?.venue?.fullName,

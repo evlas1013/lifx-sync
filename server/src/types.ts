@@ -36,6 +36,9 @@ export interface GameSummary {
   statusShortDetail: string;
   period: number;
   displayClock: string;
+  clockSeconds?: number;
+  clockSyncedAt?: number;
+  clockRunning?: boolean;
   home: GameCompetitor;
   away: GameCompetitor;
   venue?: string;

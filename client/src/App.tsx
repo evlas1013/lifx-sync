@@ -30,6 +30,28 @@ function formatTime(iso: string): string {
   });
 }
 
+function formatLiveStatus(game: GameSummary, now: number): string {
+  if (
+    game.state !== 'in' ||
+    !game.clockRunning ||
+    game.clockSeconds === undefined ||
+    !game.clockSyncedAt
+  ) {
+    return game.statusShortDetail;
+  }
+
+  const elapsedSec = Math.max(0, Math.floor((now - game.clockSyncedAt) / 1000));
+  const remaining = Math.max(0, Math.floor(game.clockSeconds - elapsedSec));
+  const mins = Math.floor(remaining / 60);
+  const secs = String(remaining % 60).padStart(2, '0');
+  const liveClock = `${mins}:${secs}`;
+
+  if (game.displayClock && game.statusShortDetail.includes(game.displayClock)) {
+    return game.statusShortDetail.replace(game.displayClock, liveClock);
+  }
+  return `${liveClock} - Q${game.period}`;
+}
+
 function formatDayLabel(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Date TBD';
@@ -149,14 +171,27 @@ export default function App() {
     })();
   }, [loadGames, loadLights]);
 
-  // Poll status every 1.5s so preview animations, delayed queues, and live logs stay snappy
+  // Tick local clock every 1s so live game clocks count down smoothly between polls
   useEffect(() => {
     const id = setInterval(() => {
       void refreshStatus();
       setNow(Date.now());
-    }, 1500);
+    }, 1000);
     return () => clearInterval(id);
   }, [refreshStatus]);
+
+  // Keep the scoreboard list refreshed whenever sync polls ESPN
+  useEffect(() => {
+    if (!status?.lastPollAt) return;
+    setGames((prev) => {
+      if (!status.activeGame) return prev;
+      const idx = prev.findIndex((g) => g.id === status.activeGame!.id);
+      if (idx === -1) return prev;
+      const next = [...prev];
+      next[idx] = status.activeGame;
+      return next;
+    });
+  }, [status?.lastPollAt, status?.activeGame]);
 
   const activeTeam =
     status?.activeTeam ??
@@ -398,7 +433,7 @@ export default function App() {
             <div className="lag-bar-info">
               <div className="lag-bar-title">
                 {status?.activeGame
-                  ? `${status.activeGame.away.team.abbreviation} ${status.activeGame.away.score} - ${status.activeGame.home.score} ${status.activeGame.home.team.abbreviation} · ${status.activeGame.statusShortDetail}`
+                  ? `${status.activeGame.away.team.abbreviation} ${status.activeGame.away.score} - ${status.activeGame.home.score} ${status.activeGame.home.team.abbreviation} · ${formatLiveStatus(status.activeGame, now)}`
                   : `Following ${activeTeam.displayName}`}
               </div>
               <div className="card-subtitle">
@@ -563,7 +598,7 @@ export default function App() {
                                   </span>
                                   <span className={`badge-state ${game.state}`}>
                                     {game.state === 'in' ? 'LIVE · ' : ''}
-                                    {game.statusShortDetail}
+                                    {formatLiveStatus(game, now)}
                                   </span>
                                 </div>
 
@@ -641,7 +676,7 @@ export default function App() {
                 </h2>
                 <p className="card-subtitle">
                   {status?.activeGame
-                    ? `Tracking ${status.activeGame.away.team.abbreviation} ${status.activeGame.away.score} - ${status.activeGame.home.score} ${status.activeGame.home.team.abbreviation} (${status.activeGame.statusShortDetail})`
+                    ? `Tracking ${status.activeGame.away.team.abbreviation} ${status.activeGame.away.score} - ${status.activeGame.home.score} ${status.activeGame.home.team.abbreviation} (${formatLiveStatus(status.activeGame, now)})`
                     : `Following ${activeTeam.displayName}`}
                 </p>
               </div>
