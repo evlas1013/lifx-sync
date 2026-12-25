@@ -741,7 +741,7 @@ export default function App() {
                 className="btn btn-sm auto-lag-btn"
                 onClick={() => handleTest('penalty')}
                 disabled={busy === 'test-penalty'}
-                title="Fades lights to penalty yellow for ~10s then returns to team colors"
+                title="Fades lights to solid penalty yellow, holds 10s, then fades back to team colors"
               >
                 🚩 Flag on Play
               </button>
@@ -1048,7 +1048,7 @@ export default function App() {
                     updateConfig({ flashOnPenalty: e.target.checked })
                   }
                 />
-                Fade to yellow (~10s) when a penalty flag is thrown
+                Fade to solid yellow (hold 10s) when a penalty flag is thrown
               </label>
             </div>
           </div>
