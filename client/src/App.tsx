@@ -955,7 +955,10 @@ export default function App() {
                     })
                   }
                 >
-                  <option value="split">75% Primary / 25% Secondary</option>
+                  <option value="split">
+                    Split ({config?.primarySplitPercent ?? 75}% Primary /{' '}
+                    {100 - (config?.primarySplitPercent ?? 75)}% Secondary)
+                  </option>
                   <option value="primary">100% Team Primary</option>
                   <option value="secondary">100% Team Secondary</option>
                   <option value="keep">Keep Current Color</option>
@@ -978,6 +981,47 @@ export default function App() {
                 </select>
               </div>
             </div>
+
+            {(config?.baseColorMode ?? 'split') === 'split' && (
+              <div className="field">
+                <label>
+                  <span>Primary / Secondary Split</span>
+                  <span>
+                    {config?.primarySplitPercent ?? 75}% Primary /{' '}
+                    {100 - (config?.primarySplitPercent ?? 75)}% Secondary
+                  </span>
+                </label>
+                <input
+                  className="range"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={config?.primarySplitPercent ?? 75}
+                  onChange={(e) =>
+                    updateConfig({
+                      primarySplitPercent: Number(e.target.value),
+                    })
+                  }
+                />
+                <div className="split-preview-bar" aria-hidden="true">
+                  <div
+                    className="split-preview-primary"
+                    style={{
+                      width: `${config?.primarySplitPercent ?? 75}%`,
+                      background: activeTeam.primaryColor,
+                    }}
+                  />
+                  <div
+                    className="split-preview-secondary"
+                    style={{
+                      width: `${100 - (config?.primarySplitPercent ?? 75)}%`,
+                      background: activeTeam.secondaryColor,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="field">
               <label>

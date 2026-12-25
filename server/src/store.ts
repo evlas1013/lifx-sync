@@ -14,6 +14,7 @@ export const DEFAULT_CONFIG: SyncConfig = {
   followPossession: false,
   flashOnPenalty: true,
   baseColorMode: 'split',
+  primarySplitPercent: 75,
   brightness: 0.75,
   broadcastDelaySec: 0,
   pollIntervalSec: 15,

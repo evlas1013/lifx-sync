@@ -76,6 +76,7 @@ export interface PublicSyncConfig {
   followPossession: boolean;
   flashOnPenalty: boolean;
   baseColorMode: BaseColorMode;
+  primarySplitPercent: number;
   brightness: number;
   broadcastDelaySec: number;
   pollIntervalSec: number;
