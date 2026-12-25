@@ -56,10 +56,9 @@ export class SyncEngine {
   private previewTimer: NodeJS.Timeout | null = null;
   private lastScores = new Map<string, { home: number; away: number }>();
   private lastGameStates = new Map<string, GameSummary['state']>();
-  private lastPossession = new Map<string, string>();
   private lastPenaltyPlayIds = new Map<string, string>();
-  private lastIntermissionState = new Map<string, boolean>();
-  private lastIntermissionEnforcedAt = new Map<string, number>();
+  private appliedStateKey: string | null = null;
+  private celebrationActiveUntil = 0;
   private isPolling = false;
   private cachedGames: GameSummary[] = [];
   private activeGame: GameSummary | null = null;
@@ -268,10 +267,8 @@ export class SyncEngine {
     if (this.config.selectedGameId !== prevGameId) {
       this.lastScores.clear();
       this.lastGameStates.clear();
-      this.lastPossession.clear();
       this.lastPenaltyPlayIds.clear();
-      this.lastIntermissionState.clear();
-      this.lastIntermissionEnforcedAt.clear();
+      this.appliedStateKey = null;
       this.activeGame =
         this.cachedGames.find((g) => g.id === this.config.selectedGameId) ?? null;
     }
@@ -307,21 +304,89 @@ export class SyncEngine {
     return this.getPublicConfig();
   }
 
+  private buildTeamStateKey(team: TeamInfo): string {
+    return [
+      'team',
+      this.config.selector,
+      team.abbreviation,
+      this.config.baseColorMode,
+      this.config.primarySplitPercent,
+      this.config.brightness.toFixed(2),
+    ].join(':');
+  }
+
+  private async reconcileGameState(targetGame: GameSummary): Promise<void> {
+    if (Date.now() < this.celebrationActiveUntil) {
+      return;
+    }
+
+    // 1. Active penalty flag hold takes priority over intermission & team colors
+    if (this.penaltyHoldTimer !== null) {
+      if (this.appliedStateKey !== 'penalty') {
+        await this.applyPenaltyYellow();
+      }
+      return;
+    }
+
+    // 2. Between quarters / Halftime -> incandescent white (2700K)
+    const isBetweenQuarters =
+      targetGame.state === 'in' &&
+      /halftime|end of/i.test(targetGame.statusShortDetail);
+    if (isBetweenQuarters) {
+      const desiredKey = `intermission:${this.config.selector}:${this.config.brightness.toFixed(2)}`;
+      if (this.appliedStateKey !== desiredKey) {
+        this.addLog(
+          'info',
+          `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`,
+        );
+        await this.setIncandescentWhite(targetGame.statusShortDetail);
+      }
+      return;
+    }
+
+    // 3. Normal live/pre-game state -> follow possession or selected team
+    if (this.config.baseColorMode === 'keep') {
+      return;
+    }
+
+    let desiredTeam = this.getActiveTeam();
+    if (
+      this.config.followPossession &&
+      targetGame.state === 'in' &&
+      targetGame.possessionTeamAbbr
+    ) {
+      desiredTeam =
+        targetGame.home.team.abbreviation === targetGame.possessionTeamAbbr
+          ? targetGame.home.team
+          : targetGame.away.team;
+      if (this.config.followTeamAbbr !== desiredTeam.abbreviation) {
+        this.config.followTeamAbbr = desiredTeam.abbreviation;
+        saveConfig(this.config);
+        this.addLog(
+          'info',
+          `Possession: ${desiredTeam.displayName} — switching lights to their colors.`,
+        );
+      }
+    }
+
+    if (!desiredTeam) return;
+    const desiredKey = this.buildTeamStateKey(desiredTeam);
+    if (this.appliedStateKey !== desiredKey) {
+      await this.applyTeamBaseColor(desiredTeam);
+    }
+  }
+
   start(): void {
     this.config.enabled = true;
     saveConfig(this.config);
+    this.appliedStateKey = null;
     this.restartPollTimer();
     this.addLog(
       'info',
       `Sync started (polling ESPN every ${this.config.pollIntervalSec}s, delay ${this.config.broadcastDelaySec}s).`,
     );
 
-    if (this.config.autoApplyBaseColor && this.config.baseColorMode !== 'keep') {
-      void this.applyTeamBaseColor().catch((err) => {
-        this.addLog('warn', `Could not apply base color: ${err.message}`);
-      });
-    }
-
+    // Let pollOnce() reconcile immediately so we never overwrite Halftime/Break on startup
     void this.pollOnce();
   }
 
@@ -400,84 +465,6 @@ export class SyncEngine {
         return;
       }
 
-      const isBetweenQuarters =
-        targetGame.state === 'in' &&
-        /halftime|end of/i.test(targetGame.statusShortDetail);
-      const prevIntermission = this.lastIntermissionState.get(targetGame.id);
-      this.lastIntermissionState.set(targetGame.id, isBetweenQuarters);
-
-      if (isBetweenQuarters) {
-        const lastEnforced = this.lastIntermissionEnforcedAt.get(targetGame.id) ?? 0;
-        const previewOverridden =
-          !this.preview.effectLabel.includes('Incandescent White');
-        const shouldEnforce =
-          prevIntermission !== true ||
-          previewOverridden ||
-          Date.now() - lastEnforced >= 30_000;
-
-        if (shouldEnforce) {
-          this.lastIntermissionEnforcedAt.set(targetGame.id, Date.now());
-          this.addLog(
-            'info',
-            prevIntermission !== true
-              ? `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`
-              : `Re-applying incandescent white (${targetGame.statusShortDetail}).`,
-          );
-          void this.setIncandescentWhite(targetGame.statusShortDetail).catch((err) => {
-            this.addLog(
-              'warn',
-              `Could not set incandescent white: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          });
-        }
-      } else if (
-        prevIntermission === true &&
-        !isBetweenQuarters &&
-        targetGame.state === 'in' &&
-        this.config.baseColorMode !== 'keep'
-      ) {
-        this.lastIntermissionEnforcedAt.delete(targetGame.id);
-        this.addLog(
-          'info',
-          `Play resumed (${targetGame.statusShortDetail}) — returning to team colors.`,
-        );
-        void this.applyTeamBaseColor().catch((err) => {
-          this.addLog(
-            'warn',
-            `Could not restore team colors after break: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      }
-
-      const prevPoss = this.lastPossession.get(targetGame.id);
-      if (targetGame.possessionTeamAbbr) {
-        this.lastPossession.set(targetGame.id, targetGame.possessionTeamAbbr);
-        if (
-          !isBetweenQuarters &&
-          this.config.followPossession &&
-          targetGame.possessionTeamAbbr !== prevPoss
-        ) {
-          const possTeam =
-            targetGame.home.team.abbreviation === targetGame.possessionTeamAbbr
-              ? targetGame.home.team
-              : targetGame.away.team;
-          this.config.followTeamAbbr = possTeam.abbreviation;
-          saveConfig(this.config);
-          this.addLog(
-            'info',
-            `Possession: ${possTeam.displayName} — switching lights to their colors.`,
-          );
-          if (this.config.baseColorMode !== 'keep') {
-            void this.applyTeamBaseColor(possTeam).catch((err) => {
-              this.addLog(
-                'warn',
-                `Could not switch colors on possession change: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            });
-          }
-        }
-      }
-
       if (
         this.config.flashOnPenalty &&
         targetGame.state === 'in' &&
@@ -508,6 +495,10 @@ export class SyncEngine {
           }
         }
       }
+
+      // Single source-of-truth reconciliation: if the lights don't match the
+      // current game state (possession, intermission, penalty, team colors), fix it now.
+      await this.reconcileGameState(targetGame);
 
       if (!prev) {
         this.addLog(
@@ -627,16 +618,32 @@ export class SyncEngine {
     return offsetSec;
   }
 
+  private async applyPenaltyYellow(): Promise<void> {
+    if (!this.lifx.hasToken()) {
+      this.appliedStateKey = 'penalty';
+      return;
+    }
+    await this.lifx.setState(this.config.selector, {
+      power: 'on',
+      color: '#FFD600',
+      brightness: this.config.brightness,
+      duration: 0.8,
+    });
+    this.appliedStateKey = 'penalty';
+  }
+
   async applyTeamBaseColor(teamOverride?: TeamInfo): Promise<void> {
     const team = teamOverride ?? this.getActiveTeam();
     if (!team) return;
 
+    const stateKey = this.buildTeamStateKey(team);
     this.setPreviewSolid();
 
     if (this.config.baseColorMode === 'split') {
       const pct = this.config.primarySplitPercent;
       const secPct = 100 - pct;
       if (!this.lifx.hasToken()) {
+        this.appliedStateKey = stateKey;
         this.addLog(
           'lifx',
           `[Preview] Applied ${team.shortDisplayName} ${pct}/${secPct} split on "${this.config.selector}" (${pct}% ${team.primaryColor}, ${secPct}% ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -663,6 +670,7 @@ export class SyncEngine {
       }));
 
       await this.lifx.setStates(states);
+      this.appliedStateKey = stateKey;
       this.addLog(
         'lifx',
         `Applied ${team.shortDisplayName} ${pct}/${secPct} split on "${this.config.selector}" (${primaryCount} primary ${team.primaryColor}, ${secondaryCount} secondary ${team.secondaryColor}) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -676,6 +684,7 @@ export class SyncEngine {
         : team.primaryColor;
 
     if (!this.lifx.hasToken()) {
+      this.appliedStateKey = stateKey;
       this.addLog(
         'lifx',
         `[Preview] Set "${this.config.selector}" to ${team.shortDisplayName} (${colorHex}) at ${Math.round(this.config.brightness * 100)}% brightness.`,
@@ -689,6 +698,7 @@ export class SyncEngine {
       brightness: this.config.brightness,
       duration: 0.75,
     });
+    this.appliedStateKey = stateKey;
 
     this.addLog(
       'lifx',
@@ -779,45 +789,31 @@ export class SyncEngine {
         this.penaltyHoldTimer = null;
       }
       this.setPreviewEffect('penalty', 'FLAG on the Play! (Holding 10s)', 10800, '#FFD600', '#FFD600');
-      if (!this.lifx.hasToken()) {
-        this.addLog(
-          'lifx',
-          `[Preview] FLAG: faded "${this.config.selector}" to solid yellow (#FFD600), holding 10s then fading back to team colors.`,
-        );
-        return;
-      }
-      await this.lifx.setState(this.config.selector, {
-        power: 'on',
-        color: '#FFD600',
-        brightness: this.config.brightness,
-        duration: 0.8,
-      });
+      await this.applyPenaltyYellow();
       this.addLog(
         'lifx',
-        `FLAG: faded "${this.config.selector}" to solid yellow (#FFD600). Holding 10s before returning to team colors.`,
+        `${this.lifx.hasToken() ? '' : '[Preview] '}FLAG: faded "${this.config.selector}" to solid yellow (#FFD600). Holding 10s before reconciling back to game state.`,
       );
       this.penaltyHoldTimer = setTimeout(() => {
         this.penaltyHoldTimer = null;
-        const game = this.activeGame;
-        const inBreak =
-          game?.state === 'in' && /halftime|end of/i.test(game.statusShortDetail);
-        if (inBreak && game) {
-          void this.setIncandescentWhite(game.statusShortDetail).catch(() => {});
-          return;
-        }
-        if (this.config.baseColorMode !== 'keep') {
-          void this.applyTeamBaseColor().catch((err) => {
+        this.appliedStateKey = null;
+        if (this.activeGame) {
+          void this.reconcileGameState(this.activeGame).catch((err) => {
             this.addLog(
               'warn',
-              `Could not restore team colors after flag: ${err instanceof Error ? err.message : String(err)}`,
+              `Could not reconcile lights after flag: ${err instanceof Error ? err.message : String(err)}`,
             );
           });
+        } else if (this.config.baseColorMode !== 'keep') {
+          void this.applyTeamBaseColor().catch(() => {});
         }
       }, 10000);
       return;
     }
 
     if (kind === 'touchdown') {
+      this.celebrationActiveUntil = Date.now() + 6200;
+      this.appliedStateKey = null;
       this.setPreviewEffect('breathe', `${teamName} Touchdown!`, 6000, secondary, primary);
       if (!this.lifx.hasToken()) {
         this.addLog(
@@ -835,6 +831,8 @@ export class SyncEngine {
     }
 
     if (kind === 'field_goal') {
+      this.celebrationActiveUntil = Date.now() + 7400;
+      this.appliedStateKey = null;
       this.setPreviewEffect('breathe', `${teamName} Field Goal!`, 7200, secondary, primary);
       if (!this.lifx.hasToken()) {
         this.addLog(
@@ -852,6 +850,8 @@ export class SyncEngine {
     }
 
     if (kind === 'opponent_score') {
+      this.celebrationActiveUntil = Date.now() + 5600;
+      this.appliedStateKey = null;
       const opponent = teamOverride ?? this.getOpponentTeam();
       const oppTeam: TeamInfo = opponent ?? {
         abbreviation: 'OPP',
@@ -935,6 +935,7 @@ export class SyncEngine {
       brightness: this.config.brightness,
       duration: 1.5,
     });
+    this.appliedStateKey = `intermission:${this.config.selector}:${this.config.brightness.toFixed(2)}`;
     this.addLog(
       'lifx',
       `Set "${this.config.selector}" to incandescent white (kelvin:2700) at ${Math.round(this.config.brightness * 100)}%.`,
@@ -965,6 +966,7 @@ export class SyncEngine {
       brightness: 0.75,
       duration: 1.5,
     });
+    this.appliedStateKey = 'final';
     this.addLog(
       'lifx',
       `Reset "${this.config.selector}" to 75% white light (kelvin:3500).`,
