@@ -52,6 +52,7 @@ export class SyncEngine {
   private lifx: LifxClient;
   private pollTimer: NodeJS.Timeout | null = null;
   private delayTimers = new Map<string, NodeJS.Timeout>();
+  private penaltyHoldTimer: NodeJS.Timeout | null = null;
   private previewTimer: NodeJS.Timeout | null = null;
   private lastScores = new Map<string, { home: number; away: number }>();
   private lastGameStates = new Map<string, GameSummary['state']>();
@@ -323,6 +324,10 @@ export class SyncEngine {
       clearTimeout(timer);
     }
     this.delayTimers.clear();
+    if (this.penaltyHoldTimer) {
+      clearTimeout(this.penaltyHoldTimer);
+      this.penaltyHoldTimer = null;
+    }
     this.pendingCelebrations = [];
     this.addLog('info', 'Sync stopped.');
   }
@@ -702,27 +707,39 @@ export class SyncEngine {
     };
 
     if (kind === 'penalty') {
-      this.setPreviewEffect('penalty', 'FLAG on the Play!', 10000, '#FFD600', '#B45309');
+      if (this.penaltyHoldTimer) {
+        clearTimeout(this.penaltyHoldTimer);
+        this.penaltyHoldTimer = null;
+      }
+      this.setPreviewEffect('penalty', 'FLAG on the Play! (Holding 10s)', 10800, '#FFD600', '#FFD600');
       if (!this.lifx.hasToken()) {
         this.addLog(
           'lifx',
-          `[Preview] FLAG yellow flash on "${this.config.selector}" (#FFD600 for ~10s, then back to team colors).`,
+          `[Preview] FLAG: faded "${this.config.selector}" to solid yellow (#FFD600), holding 10s then fading back to team colors.`,
         );
         return;
       }
-      await this.lifx.breathe(this.config.selector, {
-        color: '#FFD600 brightness:0.95',
-        from_color: '#FFD600 brightness:0.55',
-        period: 2.5,
-        cycles: 4,
-        persist: false,
-        power_on: true,
-        peak: 0.5,
+      await this.lifx.setState(this.config.selector, {
+        power: 'on',
+        color: '#FFD600',
+        brightness: this.config.brightness,
+        duration: 0.8,
       });
       this.addLog(
         'lifx',
-        `Triggered FLAG yellow flash on "${this.config.selector}" (~10s, returning to team colors).`,
+        `FLAG: faded "${this.config.selector}" to solid yellow (#FFD600). Holding 10s before returning to team colors.`,
       );
+      this.penaltyHoldTimer = setTimeout(() => {
+        this.penaltyHoldTimer = null;
+        if (this.config.baseColorMode !== 'keep') {
+          void this.applyTeamBaseColor().catch((err) => {
+            this.addLog(
+              'warn',
+              `Could not restore team colors after flag: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }
+      }, 10000);
       return;
     }
 
@@ -851,6 +868,10 @@ export class SyncEngine {
   }
 
   async stopEffects(): Promise<void> {
+    if (this.penaltyHoldTimer) {
+      clearTimeout(this.penaltyHoldTimer);
+      this.penaltyHoldTimer = null;
+    }
     if (this.previewTimer) {
       clearTimeout(this.previewTimer);
       this.previewTimer = null;
