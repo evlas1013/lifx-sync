@@ -745,6 +745,77 @@ select {
   transition: width 0.15s ease;
 }
 
+.group-quick-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.group-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #93c5fd;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.group-link-btn:hover {
+  text-decoration: underline;
+}
+
+.group-toggle-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.group-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.group-toggle-chip:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--text);
+}
+
+.group-toggle-chip.active {
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+.group-toggle-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.5);
+}
+
+.group-toggle-chip.active .group-toggle-dot {
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+}
+
+.group-toggle-count {
+  font-size: 0.72rem;
+  opacity: 0.75;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;

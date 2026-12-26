@@ -13,6 +13,14 @@ export class LifxClient {
     return this.getToken().trim().length > 0;
   }
 
+  private encodeSelector(selector: string): string {
+    return selector
+      .split(',')
+      .map((s) => encodeURIComponent(s.trim()))
+      .filter(Boolean)
+      .join(',');
+  }
+
   private async request<T>(
     endpoint: string,
     options: RequestInit = {},
@@ -46,7 +54,7 @@ export class LifxClient {
   }
 
   async listLights(selector = 'all'): Promise<LifxLight[]> {
-    const encoded = encodeURIComponent(selector);
+    const encoded = this.encodeSelector(selector);
     return this.request<LifxLight[]>(`/lights/${encoded}`);
   }
 
@@ -118,7 +126,7 @@ export class LifxClient {
       duration?: number;
     },
   ): Promise<unknown> {
-    const encoded = encodeURIComponent(selector);
+    const encoded = this.encodeSelector(selector);
     return this.request(`/lights/${encoded}/state`, {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -151,7 +159,7 @@ export class LifxClient {
       power_on?: boolean;
     },
   ): Promise<unknown> {
-    const encoded = encodeURIComponent(selector);
+    const encoded = this.encodeSelector(selector);
     return this.request(`/lights/${encoded}/effects/pulse`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -170,7 +178,7 @@ export class LifxClient {
       peak?: number;
     },
   ): Promise<unknown> {
-    const encoded = encodeURIComponent(selector);
+    const encoded = this.encodeSelector(selector);
     return this.request(`/lights/${encoded}/effects/breathe`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -178,7 +186,7 @@ export class LifxClient {
   }
 
   async effectsOff(selector: string, powerOff = false): Promise<unknown> {
-    const encoded = encodeURIComponent(selector);
+    const encoded = this.encodeSelector(selector);
     return this.request(`/lights/${encoded}/effects/off`, {
       method: 'POST',
       body: JSON.stringify({ power_off: powerOff }),

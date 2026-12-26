@@ -323,6 +323,39 @@ export default function App() {
     }
   }
 
+  async function handleToggleGroup(groupSelector: string) {
+    const groupOptions = selectors.filter((s) => s.type === 'group');
+    const allGroupSelectors = groupOptions.map((g) => g.selector);
+    const currentSelector = config?.selector ?? 'all';
+
+    let activeSet: Set<string>;
+    if (currentSelector === 'all') {
+      activeSet = new Set(allGroupSelectors);
+    } else {
+      activeSet = new Set(
+        currentSelector
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+    }
+
+    if (activeSet.has(groupSelector)) {
+      activeSet.delete(groupSelector);
+    } else {
+      activeSet.add(groupSelector);
+    }
+
+    const nextList = allGroupSelectors.filter((sel) => activeSet.has(sel));
+    if (nextList.length === 0) {
+      // Keep at least one group selected so we never send an empty selector
+      return;
+    }
+    const nextSelector =
+      nextList.length === allGroupSelectors.length ? 'all' : nextList.join(',');
+    await updateConfig({ selector: nextSelector });
+  }
+
   async function handleSelectGame(game: GameSummary, followAbbr?: string) {
     const abbr =
       followAbbr ??
@@ -942,6 +975,65 @@ export default function App() {
                 </select>
               </div>
             </div>
+
+            {(() => {
+              const groupOptions = selectors.filter((s) => s.type === 'group');
+              if (groupOptions.length === 0) return null;
+              const currentSel = config?.selector ?? 'all';
+              const activeParts =
+                currentSel === 'all'
+                  ? new Set(groupOptions.map((g) => g.selector))
+                  : new Set(
+                      currentSel
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    );
+
+              return (
+                <div className="field">
+                  <label>
+                    <span>Active Light Groups</span>
+                    <span className="group-quick-actions">
+                      <button
+                        type="button"
+                        className="group-link-btn"
+                        onClick={() => updateConfig({ selector: 'all' })}
+                      >
+                        All On
+                      </button>
+                    </span>
+                  </label>
+                  <div className="group-toggle-grid">
+                    {groupOptions.map((grp) => {
+                      const isOn = activeParts.has(grp.selector);
+                      const cleanName = grp.label
+                        .replace(/^Group:\s*/i, '')
+                        .replace(/\s*\(\d+\)$/, '');
+                      return (
+                        <button
+                          key={grp.selector}
+                          type="button"
+                          className={`group-toggle-chip ${isOn ? 'active' : ''}`}
+                          onClick={() => void handleToggleGroup(grp.selector)}
+                        >
+                          <span className="group-toggle-dot" />
+                          <span className="group-toggle-name">{cleanName}</span>
+                          {grp.count !== undefined && (
+                            <span className="group-toggle-count">
+                              {grp.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <small>
+                    Toggle which rooms/groups react to live games.
+                  </small>
+                </div>
+              );
+            })()}
 
             <div className="row-2">
               <div className="field">

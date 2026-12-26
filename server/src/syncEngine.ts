@@ -239,6 +239,7 @@ export class SyncEngine {
     const prevFollowTeam = this.config.followTeamAbbr;
     const prevColorMode = this.config.baseColorMode;
     const prevSplit = this.config.primarySplitPercent;
+    const prevSelector = this.config.selector;
 
     this.config = {
       ...this.config,
@@ -279,7 +280,12 @@ export class SyncEngine {
       this.config.selectedGameId !== prevGameId;
     const colorModeChanged =
       this.config.baseColorMode !== prevColorMode ||
-      this.config.primarySplitPercent !== prevSplit;
+      this.config.primarySplitPercent !== prevSplit ||
+      this.config.selector !== prevSelector;
+
+    if (colorModeChanged) {
+      this.appliedStateKey = null;
+    }
 
     if (this.preview.effect === 'solid') {
       this.setPreviewSolid();
