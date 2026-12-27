@@ -334,18 +334,28 @@ export class SyncEngine {
       return;
     }
 
-    // 2. Between quarters / Halftime -> incandescent white (2700K)
+    // 2. Between quarters / Halftime / Two-Minute Warning -> incandescent white (2700K)
+    const isTwoMinuteWarning =
+      targetGame.state === 'in' &&
+      (targetGame.period === 2 || targetGame.period === 4) &&
+      !targetGame.clockRunning &&
+      /two-minute warning|2-minute warning|two minute warning/i.test(
+        `${targetGame.statusShortDetail} ${targetGame.lastPlay?.typeText ?? ''} ${targetGame.lastPlay?.text ?? ''}`,
+      );
     const isBetweenQuarters =
       targetGame.state === 'in' &&
-      /halftime|end of/i.test(targetGame.statusShortDetail);
+      (/halftime|end of/i.test(targetGame.statusShortDetail) || isTwoMinuteWarning);
     if (isBetweenQuarters) {
+      const breakLabel = isTwoMinuteWarning
+        ? 'Two-Minute Warning'
+        : targetGame.statusShortDetail;
       const desiredKey = `intermission:${this.config.selector}:${this.config.brightness.toFixed(2)}`;
       if (this.appliedStateKey !== desiredKey) {
         this.addLog(
           'info',
-          `Break (${targetGame.statusShortDetail}) — fading lights to incandescent white (2700K).`,
+          `Break (${breakLabel}) — fading lights to incandescent white (2700K).`,
         );
-        await this.setIncandescentWhite(targetGame.statusShortDetail);
+        await this.setIncandescentWhite(breakLabel);
       }
       return;
     }
@@ -396,7 +406,8 @@ export class SyncEngine {
     void this.pollOnce();
   }
 
-  stop(): void {
+  stop(options?: { resetToWhite?: boolean }): void {
+    const resetToWhite = options?.resetToWhite ?? true;
     this.config.enabled = false;
     saveConfig(this.config);
     if (this.pollTimer) {
@@ -411,8 +422,28 @@ export class SyncEngine {
       clearTimeout(this.penaltyHoldTimer);
       this.penaltyHoldTimer = null;
     }
+    if (this.previewTimer) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = null;
+    }
+    this.celebrationActiveUntil = 0;
+    this.appliedStateKey = null;
     this.pendingCelebrations = [];
-    this.addLog('info', 'Sync stopped.');
+    this.addLog(
+      'info',
+      resetToWhite
+        ? 'Sync stopped — returning lights to regular incandescent white.'
+        : 'Sync stopped.',
+    );
+
+    if (resetToWhite) {
+      void this.setIncandescentWhite('Sync Stopped').catch((err) => {
+        this.addLog(
+          'warn',
+          `Could not reset lights on stop: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }
   }
 
   private restartPollTimer(): void {
@@ -461,7 +492,7 @@ export class SyncEngine {
           'info',
           `Game FINAL (${targetGame.away.team.abbreviation} ${targetGame.away.score} - ${targetGame.home.score} ${targetGame.home.team.abbreviation}). Stopping sync and resetting lights to 75% white.`,
         );
-        this.stop();
+        this.stop({ resetToWhite: false });
         void this.resetLightsToWhite().catch((err) => {
           this.addLog(
             'warn',
