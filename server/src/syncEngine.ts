@@ -292,15 +292,22 @@ export class SyncEngine {
     }
 
     if (teamChanged && !this.pollTimer) {
-      // Auto-start sync when selecting a game or team (also applies team color)
+      // Auto-start sync when selecting a game or team (reconcileGameState handles pre-game wait)
       this.start();
     } else if ((teamChanged || colorModeChanged) && this.config.baseColorMode !== 'keep') {
-      void this.applyTeamBaseColor().catch((err) => {
+      if (this.activeGame?.state === 'pre') {
         this.addLog(
-          'warn',
-          `Could not auto-apply team colors: ${err instanceof Error ? err.message : String(err)}`,
+          'info',
+          `Waiting for kickoff (${this.activeGame.statusShortDetail}) — lights won't change until the game starts.`,
         );
-      });
+      } else {
+        void this.applyTeamBaseColor().catch((err) => {
+          this.addLog(
+            'warn',
+            `Could not auto-apply team colors: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }
     }
 
     if (this.pollTimer && this.config.pollIntervalSec !== prevInterval) {
@@ -357,6 +364,11 @@ export class SyncEngine {
         );
         await this.setIncandescentWhite(breakLabel);
       }
+      return;
+    }
+
+    // 2.5. Don't change lights before kickoff
+    if (targetGame.state === 'pre') {
       return;
     }
 

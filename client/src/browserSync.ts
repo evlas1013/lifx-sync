@@ -659,12 +659,19 @@ class BrowserSyncEngine {
     if (teamChanged && this.pollTimer === null) {
       this.start();
     } else if ((teamChanged || colorModeChanged) && this.config.baseColorMode !== 'keep') {
-      void this.applyTeamColor().catch((err) => {
+      if (this.activeGame?.state === 'pre') {
         this.addLog(
-          'warn',
-          `Could not auto-apply team colors: ${err instanceof Error ? err.message : String(err)}`,
+          'info',
+          `Waiting for kickoff (${this.activeGame.statusShortDetail}) — lights won't change until the game starts.`,
         );
-      });
+      } else {
+        void this.applyTeamColor().catch((err) => {
+          this.addLog(
+            'warn',
+            `Could not auto-apply team colors: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }
     }
 
     if (this.pollTimer !== null && this.config.pollIntervalSec !== prevInterval) {
@@ -728,6 +735,11 @@ class BrowserSyncEngine {
         );
         await this.setIncandescentWhite(breakLabel);
       }
+      return;
+    }
+
+    // Don't change lights before kickoff
+    if (targetGame.state === 'pre') {
       return;
     }
 
