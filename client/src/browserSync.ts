@@ -153,6 +153,14 @@ function toPublicConfig(cfg: StoredConfig): PublicSyncConfig {
   };
 }
 
+function encodeSelector(selector: string): string {
+  return selector
+    .split(',')
+    .map((s) => encodeURIComponent(s.trim()))
+    .filter(Boolean)
+    .join(',');
+}
+
 function normalizeHex(hex: string | undefined, fallback: string): string {
   if (!hex) return fallback;
   const clean = hex.replace(/^#/, '');
@@ -1011,7 +1019,7 @@ class BrowserSyncEngine {
       this.appliedStateKey = 'penalty';
       return;
     }
-    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+    await this.lifxRequest(`/lights/${encodeSelector(this.config.selector)}/state`, {
       method: 'PUT',
       body: JSON.stringify({
         power: 'on',
@@ -1043,7 +1051,7 @@ class BrowserSyncEngine {
       }
 
       const lights = await this.lifxRequest<LifxLightRaw[]>(
-        `/lights/${encodeURIComponent(this.config.selector)}`,
+        `/lights/${encodeSelector(this.config.selector)}`,
       );
       if (lights.length === 0) {
         this.addLog('warn', `No LIFX bulbs matched "${this.config.selector}".`);
@@ -1088,7 +1096,7 @@ class BrowserSyncEngine {
       return;
     }
 
-    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+    await this.lifxRequest(`/lights/${encodeSelector(this.config.selector)}/state`, {
       method: 'PUT',
       body: JSON.stringify({
         power: 'on',
@@ -1123,7 +1131,7 @@ class BrowserSyncEngine {
     // and secondary bulbs visibly react in an alternating stadium-style pattern.
     if (this.config.baseColorMode === 'split') {
       const lights = await this.lifxRequest<LifxLightRaw[]>(
-        `/lights/${encodeURIComponent(this.config.selector)}`,
+        `/lights/${encodeSelector(this.config.selector)}`,
       );
       if (lights.length > 0) {
         const sorted = [...lights].sort((a, b) => a.label.localeCompare(b.label));
@@ -1153,7 +1161,7 @@ class BrowserSyncEngine {
       }
     }
 
-    const sel = encodeURIComponent(this.config.selector);
+    const sel = encodeSelector(this.config.selector);
     await this.lifxRequest(`/lights/${sel}/effects/${effect}`, {
       method: 'POST',
       body: JSON.stringify({
@@ -1304,7 +1312,7 @@ class BrowserSyncEngine {
       return;
     }
 
-    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+    await this.lifxRequest(`/lights/${encodeSelector(this.config.selector)}/state`, {
       method: 'PUT',
       body: JSON.stringify({
         power: 'on',
@@ -1338,7 +1346,7 @@ class BrowserSyncEngine {
       return;
     }
 
-    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/state`, {
+    await this.lifxRequest(`/lights/${encodeSelector(this.config.selector)}/state`, {
       method: 'PUT',
       body: JSON.stringify({
         power: 'on',
@@ -1368,7 +1376,7 @@ class BrowserSyncEngine {
       this.addLog('lifx', `[Preview] Stopped effects on "${this.config.selector}".`);
       return;
     }
-    await this.lifxRequest(`/lights/${encodeURIComponent(this.config.selector)}/effects/off`, {
+    await this.lifxRequest(`/lights/${encodeSelector(this.config.selector)}/effects/off`, {
       method: 'POST',
       body: JSON.stringify({ power_off: false }),
     });
@@ -1426,7 +1434,9 @@ export const browserApi = {
     };
   },
   stopSync: async () => {
-    getEngine().stop();
+    getEngine().stop({ resetToWhite: false });
+    await getEngine().stopEffects();
+    await getEngine().setIncandescentWhite('Sync Stopped');
     return {
       status: getEngine().getStatus(),
       config: getEngine().getPublicConfig(),

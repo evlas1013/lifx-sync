@@ -68,9 +68,19 @@ app.post('/api/sync/start', (_req, res) => {
   res.json({ status: engine.getStatus(), config: engine.getPublicConfig() });
 });
 
-app.post('/api/sync/stop', (_req, res) => {
-  engine.stop();
-  res.json({ status: engine.getStatus(), config: engine.getPublicConfig() });
+app.post('/api/sync/stop', async (_req, res) => {
+  try {
+    engine.stop({ resetToWhite: false });
+    await engine.stopEffects();
+    await engine.setIncandescentWhite('Sync Stopped');
+    res.json({ status: engine.getStatus(), config: engine.getPublicConfig() });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to reset lights on stop',
+      status: engine.getStatus(),
+      config: engine.getPublicConfig(),
+    });
+  }
 });
 
 app.get('/api/lifx/lights', async (_req, res) => {
